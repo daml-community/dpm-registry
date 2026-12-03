@@ -66,7 +66,7 @@
         in
         {
           zot = import ./nix/zot { inherit pkgs; };
-          registry-server = import ./nix/registry-server { inherit pkgs; };
+          registry-server = import ./nix/registry-server { inherit pkgs haskellProject; };
           dpm = import ./nix/dpm { inherit pkgs; };
           registry-component = import ./nix/registry-component { inherit pkgs haskellProject source; };
           publish-dar = import ./nix/publish-dar { inherit haskellProject; };

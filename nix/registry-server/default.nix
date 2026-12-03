@@ -1,8 +1,41 @@
+# The package dpm-registry-server is the server for deployment.
+#
 # registry-server-up builds this checkout's registry server and runs it as a
 # systemd user service. registry-server-down stops it.
-{ pkgs }:
+{ pkgs, haskellProject }:
 
 let
+  # The server runs dpm for damlc inspect-dar and upgrade-check, which is a
+  # Java component, git and gittuf to sync the identity repository, gpg and
+  # gpgv to check signatures, and timeout to stop a hanging upgrade check.
+  dpm-registry-server =
+    let
+      unwrappedServer = haskellProject.hsPkgs.dpm-registry-server.components.exes.dpm-registry-server;
+      jdk = pkgs.jdk21_headless;
+    in
+    pkgs.runCommand "dpm-registry-server"
+      {
+        nativeBuildInputs = [ pkgs.makeWrapper ];
+        meta.mainProgram = "dpm-registry-server";
+      }
+      ''
+        makeWrapper ${unwrappedServer}/bin/dpm-registry-server $out/bin/dpm-registry-server \
+          --prefix PATH : ${
+            pkgs.lib.makeBinPath (
+              with pkgs;
+              [
+                coreutils
+                dpm
+                git
+                gittuf
+                gnupg
+                jdk
+              ]
+            )
+          } \
+          --set-default JAVA_HOME ${jdk.home}
+      '';
+
   # All checkouts use one unit name, because the config that
   # registry-server-up writes doesn't set a port, so every server listens on
   # port 8080.
@@ -106,7 +139,7 @@ let
   };
 in
 {
-  packages = { inherit registry-server-up registry-server-down; };
+  packages = { inherit dpm-registry-server registry-server-up registry-server-down; };
 
   shell = {
     packages = [
