@@ -59,6 +59,20 @@ Accept the binary caches from `nixConfig` when Nix asks, or it will build the
 [haskell.nix](https://github.com/ican-group/haskell.nix)-provided GHC from
 source.
 
+Static builds of the component, on x86_64 Linux:
+```sh
+nix build .#dpm-registry-component-linux-amd64
+nix build .#dpm-registry-component-windows-amd64
+```
+
+The build writes `NOTICES` next to `LICENSE`: the license notices of the
+third-party code in the executable. It fails when a dependency compiles C code
+or links a C library that `nix/registry-component/notices/c-code.nix` does not
+list, and names the entry to add. To build only `NOTICES`:
+```sh
+nix build .#dpm-registry-component-linux-amd64.notices
+```
+
 ### Testing locally
 The registry server and component need an OCI-compatible registry for publishing and downloading DARs and package metadata.
 Our setup uses [zot](https://zotregistry.dev/).

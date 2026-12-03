@@ -15,9 +15,23 @@
   };
 
   outputs =
-    { nixpkgs, nix-dpm, nix-haskell, ... }:
+    {
+      self,
+      nixpkgs,
+      nix-dpm,
+      nix-haskell,
+      ...
+    }:
     let
       lib = nixpkgs.lib;
+
+      # Where the source of a build is, for the NOTICES of the component,
+      # which tell how to relink its LGPL libraries. A build from a checkout
+      # with uncommitted changes has a revision that ends with -dirty.
+      source = {
+        url = "https://github.com/daml-community/dpm-registry";
+        revision = self.rev or self.dirtyRev or "unknown";
+      };
 
       # Linux only: the zot commands use podman quadlets and systemd user units.
       systems = [
@@ -54,7 +68,7 @@
           zot = import ./nix/zot { inherit pkgs; };
           registry-server = import ./nix/registry-server { inherit pkgs; };
           dpm = import ./nix/dpm { inherit pkgs; };
-          registry-component = import ./nix/registry-component { inherit pkgs haskellProject; };
+          registry-component = import ./nix/registry-component { inherit pkgs haskellProject source; };
           publish-dar = import ./nix/publish-dar { inherit haskellProject; };
         };
 

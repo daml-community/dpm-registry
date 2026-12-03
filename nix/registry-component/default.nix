@@ -10,7 +10,13 @@
 # distribution. Their executables are statically linked and stripped: the
 # Linux executables do not load shared libraries, and the Windows executables
 # load only DLLs of Windows 10 and later.
-{ pkgs, haskellProject }:
+{
+  pkgs,
+  haskellProject,
+  # Where the source of the build is, for the relinking notes in NOTICES:
+  # { url; revision; }.
+  source,
+}:
 
 let
   lib = pkgs.lib;
@@ -93,6 +99,8 @@ let
   # that dpm-registry.exe can be linked statically. The default GHC of
   # haskell.nix compiles ghc-internal against the gmp.h of the gmp DLL, so
   # ghc-internal refers to __imp_ symbols, which libgmp.a does not define.
+  # The Linux executables link gmp and libnuma statically, under the LGPL:
+  # NOTICES tells users how to relink them.
   windowsCompiler =
     final: prev:
     lib.optionalAttrs prev.stdenv.targetPlatform.isWindows {
@@ -154,14 +162,24 @@ let
     let
       # dpm does not add .exe to the command path in component.yaml.
       suffix = lib.optionalString (lib.hasPrefix "windows-" platform) ".exe";
-      dpm-registry =
-        distributionProject.projectCross.${crossPlatform}.hsPkgs.dpm-registry.components.exes.dpm-registry;
+      project = distributionProject.projectCross.${crossPlatform};
+      dpm-registry = project.hsPkgs.dpm-registry.components.exes.dpm-registry;
+      notices = import ./notices {
+        inherit
+          pkgs
+          project
+          platform
+          source
+          ;
+      };
     in
-    pkgs.runCommand "dpm-registry-component-${platform}" { } ''
+    # The passthru attribute notices builds NOTICES without the executable.
+    pkgs.runCommand "dpm-registry-component-${platform}" { passthru = { inherit notices; }; } ''
       mkdir -p $out
       install -m 755 ${dpm-registry}/bin/dpm-registry${suffix} $out/dpm-registry${suffix}
       sed 's#path: ./dpm-registry$#path: ./dpm-registry${suffix}#' ${../../registry-component/component.yaml} > $out/component.yaml
       install -m 644 ${../../registry-component/LICENSE} $out/LICENSE
+      install -m 644 ${notices} $out/NOTICES
     '';
 
   # haskell.nix cross-compiles to Windows only from x86_64-linux.
