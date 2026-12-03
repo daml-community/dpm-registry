@@ -1,0 +1,108 @@
+name: Component
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: component-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GHC_VERSION: 9.14.1
+  CABAL_VERSION: 3.16.1.0
+
+jobs:
+  build:
+    name: ${{ matrix.platform }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux-amd64
+            runner: ubuntu-latest
+          - platform: linux-arm64
+            runner: ubuntu-24.04-arm
+          - platform: darwin-arm64
+            runner: macos-latest
+          - platform: darwin-amd64
+            runner: macos-15-intel
+          - platform: windows-amd64
+            runner: windows-latest
+    defaults:
+      run:
+        shell: bash
+    env:
+      COMPONENT_DIRECTORY: component/${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set CABAL_DIR
+        run: echo "CABAL_DIR=$RUNNER_TEMP/cabal" >> "$GITHUB_ENV"
+
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/cabal/store
+          key: cabal-${{ matrix.platform }}-ghc-${{ env.GHC_VERSION }}-${{ hashFiles('cabal.project', 'cabal.project.freeze', 'cabal.project.release', '**/*.cabal') }}
+          restore-keys: |
+            cabal-${{ matrix.platform }}-ghc-${{ env.GHC_VERSION }}-
+
+      # JavaScript actions don't run in Alpine containers.
+      - name: Build in Alpine
+        if: runner.os == 'Linux'
+        run: |
+          mkdir -p "$CABAL_DIR"
+          docker run --rm \
+            -v "$PWD:/source" -w /source \
+            -v "$CABAL_DIR:/cabal" -e CABAL_DIR=/cabal \
+            -e GHC_VERSION -e CABAL_VERSION \
+            docker.io/library/alpine:3.22 \
+            sh scripts/build-component-alpine.sh "$COMPONENT_DIRECTORY"
+          # The container writes as root.
+          sudo chown -R "$(id -u):$(id -g)" "$CABAL_DIR" .
+
+      - uses: haskell-actions/setup@v2
+        if: runner.os != 'Linux'
+        with:
+          ghc-version: ${{ env.GHC_VERSION }}
+          cabal-version: ${{ env.CABAL_VERSION }}
+
+      - name: Build
+        if: runner.os != 'Linux'
+        run: scripts/build-component.sh "$COMPONENT_DIRECTORY"
+
+      - name: Check that the executable doesn't need other libraries
+        run: |
+          cd "$COMPONENT_DIRECTORY"
+          case "$RUNNER_OS" in
+            Linux)
+              file dpm-registry
+              if readelf -d dpm-registry | grep NEEDED; then
+                echo "dpm-registry loads shared libraries" >&2
+                exit 1
+              fi
+              ;;
+            macOS)
+              otool -L dpm-registry
+              if otool -L dpm-registry | tail -n +2 | grep -vE '^[[:space:]]+(/usr/lib/|/System/)'; then
+                echo "dpm-registry loads libraries that macOS doesn't have" >&2
+                exit 1
+              fi
+              ;;
+            Windows)
+              ldd dpm-registry.exe || true
+              ;;
+          esac
+          ls -l
+          ./dpm-registry --help
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: registry-component-${{ matrix.platform }}
+          path: ${{ env.COMPONENT_DIRECTORY }}
+          retention-days: 14

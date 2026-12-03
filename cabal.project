@@ -6,14 +6,13 @@ packages:
 
 allow-newer: *:*
 
-constraints:
-    network-control < 0.2
-
 -- network 3.2.8 sets IP_MTU_DISCOVER on every IPv4 socket. Windows 8.1 and
 -- Wine reject the option, so every IPv4 connection fails:
 -- https://github.com/haskell/network/issues/608
-if os(windows)
-  constraints: network < 3.2.8
+-- All platforms get it, so cabal.project.freeze works for all of them.
+constraints:
+    network-control < 0.2
+  , network < 3.2.8
 
 -- pubgrub 0.1.0.0, the release on Hackage. The Hackage index of haskell.nix
 -- and of the dev shell's cabal predate it.

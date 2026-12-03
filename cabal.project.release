@@ -1,0 +1,17 @@
+import: cabal.project
+import: cabal.project.freeze
+
+-- Without split sections the executable is twice as big. Darwin's linker
+-- drops unused code without them.
+if !os(darwin)
+  package *
+    ghc-options: -split-sections
+
+if os(linux)
+  package dpm-registry
+    executable-static: True
+    ghc-options: -optl-Wl,--gc-sections -optl-s
+
+if os(windows)
+  package dpm-registry
+    ghc-options: -optl-Wl,--gc-sections -optl-s -optl-static
