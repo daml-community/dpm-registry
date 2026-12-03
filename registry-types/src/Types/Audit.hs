@@ -43,8 +43,8 @@ import Data.Text (Text)
 import Data.Time (UTCTime)
 import qualified Data.Text as Text
 import GHC.Generics (Generic)
-import Types.Identity (Fingerprint, Identity, KeyRevocation)
-import Types.Shared (AsJsonString (..), DarDigest, IdentityName, JsonString (..), SourceDigest, WithJsonOptions (..), isLowercaseHexadecimal, parseJSONWithComputedField, toJSONWithComputedField)
+import Types.Identity (Fingerprint, Identity, RevokedKey)
+import Types.Shared (AsJsonString (..), DarDigest, IdentityName, JsonString (..), KeyExpiry, SourceDigest, WithJsonOptions (..), isLowercaseHexadecimal, parseJSONWithComputedField, toJSONWithComputedField)
 
 -- | The @audit-id@ of a report, a UUID. A revocation names the report that it
 -- revokes by its audit-id.
@@ -217,18 +217,22 @@ data RepositoryAudit = RepositoryAudit
     -- ^ The path of the report in the repository, for example
     -- @audits\/dars\/\<dar-hash\>\/\<stem\>.json@.
   , revocation :: Maybe AuditRevocation
-  , keyRevocation :: Maybe KeyRevocation
-    -- ^ The revocation of the auditor's key, if it invalidates the report. A
-    -- report that was added or changed after its key was revoked is invalid,
-    -- whatever the reason of the revocation. A key revoked as compromised or
-    -- malicious also invalidates the reports from before the revocation.
+  , identityRevocation :: Maybe RevokedKey
+    -- ^ A revoked key of the auditor's identity, if it has one. A revoked
+    -- key revokes the whole identity: every report of the identity is
+    -- invalid, whichever of its keys signed it and whenever.
+  , keyExpiry :: Maybe KeyExpiry
+    -- ^ When the report was signed after the auditor's key expired, the two
+    -- times. Such a report is invalid. A report signed before the key expired
+    -- stays valid.
   }
   deriving stock (Generic, Eq, Show)
 
 repositoryAuditPassed :: RepositoryAudit -> Bool
 repositoryAuditPassed audit =
   isNothing audit.revocation
-    && isNothing audit.keyRevocation
+    && isNothing audit.identityRevocation
+    && isNothing audit.keyExpiry
     && audit.report.assessment.decision == Passed
 
 instance ToJSON RepositoryAudit where

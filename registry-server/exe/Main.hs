@@ -72,7 +72,7 @@ import UnliftIO.Directory (createDirectoryIfMissing, listDirectory)
 import UnliftIO.IO.File (writeBinaryFileDurableAtomic)
 import DarPackages (PermittedDarPackages (..), renderDarPackageErrors, validateDarPackages)
 import IndexEntry (InspectedDar (..), UploadedPackage (..), packageVersionFromUpload)
-import PublisherSignature (renderPublisherSignatureError, verifyCurrentPublisherSignature)
+import PublisherSignature (renderPublisherSignatureError, verifyPublisherSignature)
 import UpgradeCheck (UpgradeCheckResult (..), upgradeCheckResult)
 import qualified Config
 import UploadAuthorization (DecodedUploadAuthorization (..), authorizationHeaderName, authorizationSignatureHeaderName, decodeOptionalUploadAuthorization, parseArmoredSignature, validateUploadAuthorizationTime)
@@ -479,7 +479,7 @@ publisherIdentity state provider index = do
 checkPublisherSignature :: IdentityName -> Identity -> Text -> ArmoredSignature -> ByteString -> ExceptT UploadFailure IO ()
 checkPublisherSignature provider identity part signature signedData = do
   let keyDescription = "a key of the identity " <> renderIdentityName provider
-  verifyResult <- liftIO (try (verifyCurrentPublisherSignature identity signature signedData))
+  verifyResult <- liftIO (try (verifyPublisherSignature identity signature signedData))
   case verifyResult of
     Left (failure :: ProcessError) ->
       throwHidingDetails status500 ("gpg cannot read " <> keyDescription) (displayException failure)

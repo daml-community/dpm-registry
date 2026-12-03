@@ -35,6 +35,7 @@ module Types.Shared
   , parsePublicKey
   , ArmoredSignature (..)
   , renderArmoredSignature
+  , KeyExpiry (..)
   , Sha256 (..)
   , renderSha256
   , parseSha256
@@ -52,6 +53,7 @@ import Data.Typeable (Proxy (..), Typeable, typeRep)
 import GHC.Generics (Generic, Rep)
 import Data.String (IsString)
 import Data.Text (Text)
+import Data.Time (UTCTime)
 import qualified Data.Text as Text
 import Data.Word (Word64)
 import Data.Char (isAsciiLower, isAsciiUpper, isDigit)
@@ -343,6 +345,17 @@ newtype ArmoredSignature = ArmoredSignature Text
 
 renderArmoredSignature :: ArmoredSignature -> Text
 renderArmoredSignature (ArmoredSignature signature) = signature
+
+-- | A signature that was made when its key had already expired, as gpgv
+-- reports the two times. A signature made before its key expired stays good
+-- after the expiry: expiry stops a key from making new signatures, and a key
+-- that is no longer trusted is revoked instead.
+data KeyExpiry = KeyExpiry
+  { signedAt :: UTCTime
+  , keyExpiredAt :: UTCTime
+  }
+  deriving stock (Generic, Eq, Show)
+  deriving (FromJSON, ToJSON) via WithJsonOptions KeyExpiry
 
 -- | A SHA-256 digest in the OCI spelling: @sha256:@ and 64 lowercase
 -- hexadecimal characters. @Oci.Image.sha256Of@ returns this spelling, and

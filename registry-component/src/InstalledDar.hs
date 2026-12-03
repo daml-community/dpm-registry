@@ -70,7 +70,7 @@ verifyInstalledDars environment dpmBinary index damlYaml identities = runExceptT
     let darPath = artifactDirectory </> darYaml.darPath
     darContent <- readInstalledFile darPath
     signature <- ArmoredSignature . decodeUtf8Lenient <$> readInstalledFile (darPath <> ".asc")
-    verification <- liftIO (verifyHistoricalPublisherSignature identity signature darContent)
+    verification <- liftIO (verifyPublisherSignature identity signature darContent)
     _ <- either (throwE . InstalledDarSignatureRejected dependency) pure verification
     darFile <- liftIO (readDarFile dpmBinary darPath)
     let mainPackage = darFile.darInspection.mainPackage
@@ -111,7 +111,7 @@ renderInstalledDarVerificationError = \case
           <> renderAuditDate revocation.revokedAt
           <> if Text.null revocation.note then "" else ": " <> revocation.note
       ]
-        <> ["  builds that used this DAR may be affected too" | revokesEveryAudit revocation.reason]
+        <> ["  builds that used this DAR may be affected too"]
   InstalledDarSignatureRejected dependency signatureError ->
     dependencyText dependency <> ": " <> renderPublisherSignatureError dependency.path.provider signatureError
   InstalledDarPackageMismatch dependency mainPackage ->

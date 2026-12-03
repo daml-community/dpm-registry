@@ -2,8 +2,7 @@
 -- revocation policy.
 module PublisherSignature
   ( PublisherSignatureError (..)
-  , verifyCurrentPublisherSignature
-  , verifyHistoricalPublisherSignature
+  , verifyPublisherSignature
   , renderPublisherSignatureError
   ) where
 
@@ -11,51 +10,34 @@ import Data.ByteString (ByteString)
 import Data.Maybe (listToMaybe)
 import Data.Text (Text)
 import qualified Data.Text as Text
-import Signature (SignatureError (..), renderSignatureError, verifySignature)
+import Data.Time (UTCTime, defaultTimeLocale, formatTime)
+import Signature (SignatureError (..), Verification (..), renderSignatureError, verifySignature)
 import Types.Identity
-import Types.Shared (ArmoredSignature, IdentityName, renderIdentityName)
+import Types.Shared (ArmoredSignature, IdentityName, KeyExpiry (..), renderIdentityName)
 
 data PublisherSignatureError
   = PublisherKeyUnknown
   | PublisherSignatureRejected SignatureError
   | PublisherKeyNotAllowed {revokedKey :: IdentityKey, revocation :: KeyRevocation}
+  | PublisherKeyExpired {expiredKey :: IdentityKey, keyExpiry :: KeyExpiry}
+    -- ^ The signature was made after the key expired.
   deriving stock (Eq, Show)
 
--- | Verifies a signature that authorizes a new action. Only the publisher's
--- active key is accepted.
-verifyCurrentPublisherSignature
-  :: Identity
-  -> ArmoredSignature
-  -> ByteString
-  -> IO (Either PublisherSignatureError IdentityKey)
-verifyCurrentPublisherSignature = verifyPublisherSignature CurrentSignature
-
--- | Verifies the signature of an existing artifact. The active key and keys
--- revoked as rotated are accepted. Compromise and malicious use invalidate
--- every signature, including signatures made before the revocation.
-verifyHistoricalPublisherSignature
-  :: Identity
-  -> ArmoredSignature
-  -> ByteString
-  -> IO (Either PublisherSignatureError IdentityKey)
-verifyHistoricalPublisherSignature = verifyPublisherSignature HistoricalSignature
-
-data SignaturePolicy = CurrentSignature | HistoricalSignature
-
+-- | Verifies a signature of the publisher. Only the publisher's active key is
+-- accepted: a revoked key is revoked as compromised or malicious, which
+-- invalidates every signature, including signatures made before the
+-- revocation. A signature made before its key expired stays good.
 verifyPublisherSignature
-  :: SignaturePolicy
-  -> Identity
+  :: Identity
   -> ArmoredSignature
   -> ByteString
   -> IO (Either PublisherSignatureError IdentityKey)
-verifyPublisherSignature policy identity signature signedData = do
+verifyPublisherSignature identity signature signedData = do
   results <- traverse verifyWithKey (identityKeys identity)
   pure $ case firstVerified results of
-    Just (key, Nothing) -> Right key
-    Just (key, Just revocation) ->
-      case policy of
-        HistoricalSignature | not (revokesEveryAudit revocation.reason) -> Right key
-        _ -> Left PublisherKeyNotAllowed {revokedKey = key, revocation}
+    Just (key, _, Just revocation) -> Left PublisherKeyNotAllowed {revokedKey = key, revocation}
+    Just (key, SignedAfterKeyExpiry keyExpiry, Nothing) -> Left PublisherKeyExpired {expiredKey = key, keyExpiry}
+    Just (key, GoodSignature, Nothing) -> Right key
     Nothing -> Left (signatureFailure results)
   where
     verifyWithKey (key, revocation) = do
@@ -66,7 +48,7 @@ verifyPublisherSignature policy identity signature signedData = do
       [(key, Nothing) | Just key <- [publisherIdentity.activeKey]]
         <> [(revokedKey.revokedKey, Just revokedKey.revocation) | revokedKey <- publisherIdentity.revokedKeys]
 
-    firstVerified results = listToMaybe [(key, revocation) | (key, revocation, Right ()) <- results]
+    firstVerified results = listToMaybe [(key, verification, revocation) | (key, revocation, Right verification) <- results]
 
     signatureFailure results =
       maybe PublisherKeyUnknown PublisherSignatureRejected $
@@ -85,6 +67,18 @@ renderPublisherSignatureError provider = \case
       <> renderRevocationReason revocation.reason
       <> ", so its signature is not accepted"
       <> if Text.null revocation.note then "" else ": " <> revocation.note
+  PublisherKeyExpired {expiredKey, keyExpiry} ->
+    "the signature was made on "
+      <> renderDay keyExpiry.signedAt
+      <> ", after the key "
+      <> fingerprintText expiredKey.fingerprint
+      <> " of the identity "
+      <> providerText
+      <> " expired on "
+      <> renderDay keyExpiry.keyExpiredAt
   where
     providerText = renderIdentityName provider
     fingerprintText (Fingerprint fingerprint) = fingerprint
+
+renderDay :: UTCTime -> Text
+renderDay = Text.pack . formatTime defaultTimeLocale "%Y-%m-%d"

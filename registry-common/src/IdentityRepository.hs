@@ -27,6 +27,7 @@ import Data.ByteString (ByteString)
 import qualified Data.ByteString as ByteString
 import Data.Either (partitionEithers)
 import Data.Foldable (for_)
+import Data.Functor ((<&>))
 import Data.List (sort)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
@@ -37,7 +38,7 @@ import Data.Text.Encoding (decodeUtf8Lenient)
 import Data.Traversable (for)
 import ExternalProcess (OutputMode (..), ProcessError (..), runProgram)
 import Network.URI (isURI)
-import Signature (SignatureError, primaryKeyFingerprints, renderSignatureError, verifySignature)
+import Signature (SignatureError, Verification (..), primaryKeyFingerprints, renderSignatureError, verifySignature)
 import System.Directory (canonicalizePath, doesDirectoryExist, doesFileExist, listDirectory)
 import System.Exit (ExitCode (..))
 import System.FilePath ((</>))
@@ -64,7 +65,6 @@ data RepositoryError
   | UnknownAuditorKey {path :: FilePath, auditor :: IdentityName, keyFingerprint :: Fingerprint}
   | SignatureRejected {path :: FilePath, signatureError :: SignatureError}
     -- ^ The path is the path of the signature.
-  | RevocationNotCommitted {path :: FilePath}
   | AuditIdMismatch
       { revocationPath :: FilePath
       , revocationAuditId :: AuditId
@@ -102,7 +102,6 @@ renderRepositoryError = \case
   UnknownAuditorKey path auditor (Fingerprint fingerprint) ->
     Text.pack path <> ": the identity " <> renderIdentityName auditor <> " does not have the key " <> fingerprint
   SignatureRejected path signatureError -> Text.pack path <> ": " <> renderSignatureError "the auditor's key" signatureError
-  RevocationNotCommitted path -> Text.pack path <> " is not committed"
   AuditIdMismatch revocationPath (AuditId revocationId) reportPath (AuditId reportId) ->
     Text.pack revocationPath
       <> ": the audit-id "
@@ -304,9 +303,6 @@ requireDirectory clone path = do
   isDirectory <- isRepositoryDirectory clone path
   unless isDirectory (throwE (NotADirectory path))
 
-git :: Clone -> [String] -> Reading Text
-git (Clone clonePath) arguments = catchCommandFailure (gitOutput clonePath arguments)
-
 readIdentities :: Clone -> Reading (Map IdentityName Identity)
 readIdentities clone = do
   names <- listRepositoryDirectory clone "identities"
@@ -407,7 +403,7 @@ readSigned clone path hasSignature = do
   signature <- readRepositoryFile clone (path <> ".sig")
   pure (content, signature)
 
-verifySignedBy :: IdentityKey -> FilePath -> ByteString -> ByteString -> Reading ()
+verifySignedBy :: IdentityKey -> FilePath -> ByteString -> ByteString -> Reading Verification
 verifySignedBy key path content signature = do
   verification <- catchCommandFailure (verifySignature key.key (ArmoredSignature (decodeUtf8Lenient signature)) content)
   except (first (SignatureRejected (path <> ".sig")) verification)
@@ -422,20 +418,22 @@ readAudit clone identities directory files = do
   let path = directory <> "/" <> files.stem <> ".json"
   (content, signature) <- readSigned clone path files.hasSignature
   report <- except (decodeDocument path content)
-  (identity, key, keyRevocationOfKey) <- except (findAuditor identities path report)
-  verifySignedBy key path content signature
-  keyRevocation <- case keyRevocationOfKey of
-    Nothing -> pure Nothing
-    Just keyRevocation -> do
-      invalidated <- keyRevocationInvalidates clone identity key keyRevocation path
-      pure (if invalidated then Just keyRevocation else Nothing)
+  (key, identityRevocation) <- except (findAuditor identities path report)
+  -- A report signed after its key expired is invalid, but only that report:
+  -- the rest of the repository is still read.
+  keyExpiry <-
+    verifySignedBy key path content signature <&> \case
+      GoodSignature -> Nothing
+      SignedAfterKeyExpiry expiry -> Just expiry
   revocation <- for files.hasRevocation $ \hasRevocationSignature -> do
     let revocationPath = directory <> "/" <> files.stem <> ".revoke.json"
     (revocationContent, revocationSignature) <- readSigned clone revocationPath hasRevocationSignature
     revocation <- except (decodeDocument revocationPath revocationContent >>= checkRevocationAuditId revocationPath path report)
-    verifySignedBy key revocationPath revocationContent revocationSignature
+    -- A revocation only takes trust away, so it counts also when it was
+    -- signed after the key expired.
+    _ <- verifySignedBy key revocationPath revocationContent revocationSignature
     pure revocation
-  pure RepositoryAudit {report, path = Text.pack path, revocation, keyRevocation}
+  pure RepositoryAudit {report, path = Text.pack path, revocation, identityRevocation, keyExpiry}
 
 -- | Without this check, an auditor's revocation of one report could be copied
 -- next to another report of the same auditor.
@@ -444,51 +442,17 @@ checkRevocationAuditId revocationPath reportPath report revocation
   | revocation.auditId /= report.auditId = Left (AuditIdMismatch revocationPath revocation.auditId reportPath report.auditId)
   | otherwise = Right revocation
 
--- | Also finds revoked keys, because 'keyRevocationInvalidates' checks
--- whether a key's revocation invalidates the report.
-findAuditor :: Map IdentityName Identity -> FilePath -> Audit -> Either RepositoryError (Identity, IdentityKey, Maybe KeyRevocation)
+-- | The key that a report names, in the identity of its auditor, and a
+-- revoked key of that identity, if it has one.
+--
+-- The key is the active key of the auditor or one of the revoked keys. A
+-- report is still read when its identity has a revoked key, and is invalid: a
+-- @revoke.json@ revokes the whole identity, so it invalidates every report of
+-- the identity, whichever of its keys signed it and whenever.
+findAuditor :: Map IdentityName Identity -> FilePath -> Audit -> Either RepositoryError (IdentityKey, Maybe RevokedKey)
 findAuditor identities path report = do
   identity <- maybe (Left (UnknownAuditor path report.auditor)) Right (Map.lookup report.auditor identities)
-  let activeKey = [(key, Nothing) | Just key <- [identity.activeKey], key.fingerprint == report.auditorFingerprint]
-      revokedKeys =
-        [ (revokedKey.revokedKey, Just revokedKey.revocation)
-        | revokedKey <- identity.revokedKeys
-        , revokedKey.revokedKey.fingerprint == report.auditorFingerprint
-        ]
-  case activeKey <> revokedKeys of
-    (key, keyRevocation) : _ -> Right (identity, key, keyRevocation)
+  let keys = [key | Just key <- [identity.activeKey]] <> map (.revokedKey) identity.revokedKeys
+  case filter ((== report.auditorFingerprint) . (.fingerprint)) keys of
+    key : _ -> Right (key, listToMaybe identity.revokedKeys)
     [] -> Left (UnknownAuditorKey path report.auditor report.auditorFingerprint)
-
--- | A key revoked for any reason but rotation invalidates every report that it
--- signed. A key revoked as rotated invalidates the reports that were added or
--- changed after its revoke.json: a report is valid when the commit that added
--- the revoke.json has the report with the same content. The order comes from
--- the commit history and not from a date in a document, because the holder of
--- the key chooses the dates.
-keyRevocationInvalidates :: Clone -> Identity -> IdentityKey -> KeyRevocation -> FilePath -> Reading Bool
-keyRevocationInvalidates clone identity key keyRevocation auditPath
-  | revokesEveryAudit keyRevocation.reason = pure True
-  | otherwise = do
-      let provider = renderIdentityName identity.provider
-          Fingerprint fingerprint = key.fingerprint
-          revocationPath = "identities/" <> Text.unpack provider <> "/" <> Text.unpack fingerprint <> "/revoke.json"
-      -- The first commit that added the revoke.json, and not the last.
-      --
-      -- When a revocation is removed and added again, the last commit that
-      -- added it is a later commit, and its tree has the reports that were
-      -- committed in between. A report that the rotated key signed in that
-      -- time would then be valid, also a report that the rotation already
-      -- invalidated. gittuf cannot require a file to stay, so the repository
-      -- can contain such a removal.
-      --
-      -- --reverse does not combine with -1: the limit applies before the
-      -- reversal. --no-show-signature overrides a log.showSignature in the
-      -- git configuration of the user, which adds lines before the commit.
-      revocationCommits <-
-        git clone ["log", "--no-show-signature", "--diff-filter=A", "--format=%H", "--reverse", "--", revocationPath]
-      case Text.lines revocationCommits of
-        [] -> throwE (RevocationNotCommitted revocationPath)
-        revocationCommit : _ -> do
-          reportAtRevocation <- git clone ["ls-tree", "--object-only", Text.unpack revocationCommit, "--", auditPath]
-          reportInWorkingTree <- git clone ["hash-object", "--", auditPath]
-          pure (reportAtRevocation /= reportInWorkingTree)

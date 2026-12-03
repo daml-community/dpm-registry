@@ -25,8 +25,8 @@ import Output (alignColumns, escapeTerminalControls)
 import System.Console.ANSI (Color (..), ColorIntensity (..), ConsoleIntensity (..), ConsoleLayer (..), SGR (..), setSGRCode)
 import System.Exit (ExitCode (..))
 import Types.Audit
-import Types.Identity (KeyRevocation (..), renderRevocationReason, revokesEveryAudit)
-import Types.Shared (CommitHash (..), DarDigest, renderIdentityName, renderPackageName)
+import Types.Identity (Fingerprint (..), IdentityKey (..), KeyRevocation (..), RevokedKey (..), renderRevocationReason)
+import Types.Shared (CommitHash (..), DarDigest, KeyExpiry (..), renderIdentityName, renderPackageName)
 
 -- | Whether a report applies to the DAR. A report that is valid can still have
 -- the decision "failed".
@@ -34,35 +34,49 @@ data ReportStatus
   = Valid
   | AuditRevoked Text
     -- ^ The reason, as the output of @audit@ shows it.
-  | KeyRevoked Text
-    -- ^ The reason, as the output of @audit@ shows it.
+  | IdentityRevoked Text
+    -- ^ A key of the auditor's identity is revoked. The reason, as the output
+    -- of @audit@ shows it.
+  | KeyExpired Text
+    -- ^ The report was signed after the auditor's key expired. The reason, as
+    -- the output of @audit@ shows it.
   deriving stock (Eq, Show)
 
 renderReportStatus :: ReportStatus -> Text
 renderReportStatus = \case
   Valid -> "valid"
   AuditRevoked _ -> "revoked"
-  KeyRevoked _ -> "key revoked"
+  IdentityRevoked _ -> "identity revoked"
+  KeyExpired _ -> "key expired"
 
 invalidReason :: ReportStatus -> Maybe Text
 invalidReason = \case
   Valid -> Nothing
   AuditRevoked reason -> Just reason
-  KeyRevoked reason -> Just reason
+  IdentityRevoked reason -> Just reason
+  KeyExpired reason -> Just reason
 
 reportStatus :: RepositoryAudit -> ReportStatus
-reportStatus audit = case (audit.revocation, audit.keyRevocation) of
-  (Just revocation, _) ->
-    AuditRevoked ("the auditor revoked the report" <> if Text.null revocation.reason then "" else ": " <> revocation.reason)
-  (Nothing, Just keyRevocation)
-    | revokesEveryAudit keyRevocation.reason ->
-        KeyRevoked
-          ( "the auditor's key is revoked as "
-              <> renderRevocationReason keyRevocation.reason
-              <> ", which invalidates every report that it signed"
-          )
-    | otherwise -> KeyRevoked "the auditor's key is revoked as rotated, and the report was added after the revocation"
-  (Nothing, Nothing) -> Valid
+reportStatus audit
+  | Just revocation <- audit.revocation =
+      AuditRevoked ("the auditor revoked the report" <> if Text.null revocation.reason then "" else ": " <> revocation.reason)
+  | Just revokedKey <- audit.identityRevocation =
+      let Fingerprint fingerprint = revokedKey.revokedKey.fingerprint
+       in IdentityRevoked
+            ( "the auditor's key "
+                <> fingerprint
+                <> " is revoked as "
+                <> renderRevocationReason revokedKey.revocation.reason
+                <> ", which invalidates every report of the auditor"
+            )
+  | Just keyExpiry <- audit.keyExpiry =
+      KeyExpired
+        ( "the report was signed on "
+            <> renderAuditDate keyExpiry.signedAt
+            <> ", after the auditor's key expired on "
+            <> renderAuditDate keyExpiry.keyExpiredAt
+        )
+  | otherwise = Valid
 
 renderAuditDate :: UTCTime -> Text
 renderAuditDate = Text.pack . formatTime defaultTimeLocale "%Y-%m-%d"
@@ -81,14 +95,21 @@ data AuditResult = AuditResult
 checkReports :: IdentityRepository -> DarDigest -> [RepositoryAudit]
 checkReports repository darDigest = Map.findWithDefault [] darDigest repository.audits
 
--- | The exit code of @audit@: 0 when the DAR has a valid report that passed, 2
--- when it does not have reports, and 4 when none of its reports is a valid
--- report that passed. 1 is for a failure of the command.
+-- | The exit code of @audit@: 0 when the DAR has a valid report that passed
+-- and no valid report that failed, 2 when it does not have reports, and 4
+-- otherwise. 1 is for a failure of the command.
+--
+-- One valid report with the decision "failed" is enough for 4, also when a
+-- valid report of another auditor passed. A report that is not valid does not
+-- count either way.
 auditExitCode :: AuditResult -> ExitCode
 auditExitCode auditResult
+  | any validAndFailed auditResult.reports = ExitFailure 4
   | any repositoryAuditPassed auditResult.reports = ExitSuccess
   | null auditResult.reports = ExitFailure 2
   | otherwise = ExitFailure 4
+  where
+    validAndFailed report = reportStatus report == Valid && report.report.assessment.decision == Failed
 
 -- | Whether the text gets ANSI colours.
 newtype Style = Style Bool
@@ -110,7 +131,7 @@ warning style = paint style [SetConsoleIntensity BoldIntensity, SetColor Foregro
 -- don't apply to the DAR.
 renderAuditResult :: Style -> AuditResult -> [Text]
 renderAuditResult style auditResult =
-  ["Identities & audits repository at " <> dim style (escapeTerminalControls commitText), ""]
+  ["identity repository at " <> dim style (escapeTerminalControls commitText), ""]
     <> renderReports validReports
     <> case otherReports of
       [] -> []

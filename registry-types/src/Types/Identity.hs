@@ -14,6 +14,12 @@
 -- repository does not record dates of validity, so the active keys depend on
 -- the commit of the repository and not on a date.
 --
+-- A @revoke.json@ revokes the whole identity, not only its key: every audit
+-- report of the identity is invalid, whichever of its keys signed it and
+-- whenever. Replacing a key that is still trusted is a rotation, which is not
+-- a revocation: the M7 governance records it in a @rotation.json@, which the
+-- code does not read yet.
+--
 -- Only 'IdentityMeta' and 'KeyRevocation' are decoded from repository files.
 -- The other aeson instances are for the identities in 'Types.Index.Index'.
 module Types.Identity
@@ -25,7 +31,6 @@ module Types.Identity
   , RevokedKey (..)
   , KeyRevocation (..)
   , RevocationReason (..)
-  , revokesEveryAudit
   , renderRevocationReason
   ) where
 
@@ -94,8 +99,9 @@ data RevokedKey = RevokedKey
 -- in 'Types.Audit.Audit'.
 data KeyRevocation = KeyRevocation
   { reason :: RevocationReason
-  , -- | For people to read. The check of a 'Rotated' key uses the commit that
-    -- added the @revoke.json@ instead, because the key holder chooses this date.
+  , -- | When control of the key was believed lost, for people to read. The
+    -- code does not use it: the revocation invalidates every audit report of
+    -- the identity, whenever the report was signed.
     revokedAt :: UTCTime
   , -- | Free text, which can be empty.
     note :: Text
@@ -103,41 +109,27 @@ data KeyRevocation = KeyRevocation
   deriving stock (Generic, Eq, Show)
   deriving (FromJSON, ToJSON) via WithJsonOptions KeyRevocation
 
--- | 'parseRevocationReason' reads every text other than @rotated@ and
--- @malicious@ as 'Compromised', which invalidates the most audit reports,
--- because an unknown reason most likely describes a problem with the key and
--- not a routine replacement.
+-- | Why a key was revoked: @compromised@ or @malicious@. Either way, every
+-- audit report of the identity is invalid, and no signature of the key is
+-- accepted. A @revoke.json@ with another reason, for example @rotated@, does
+-- not decode, so reading the repository fails: a rotation is not a
+-- revocation.
 data RevocationReason
-  = -- | The key was replaced. The audit reports from before the revocation
-    -- stay valid.
-    Rotated
-  | -- | Control of the key was lost. Every audit report that the key signed
-    -- is invalid.
+  = -- | Control of the key was lost. The holder of the key reports it.
     Compromised
-  | -- | The holder of the key acted in bad faith. The effect is the same as
-    -- for 'Compromised'.
+  | -- | The committee decided that the holder of the key acts in bad faith.
     Malicious
   deriving stock (Eq, Ord, Show)
   deriving (FromJSON, ToJSON) via AsJsonString RevocationReason
 
 instance JsonString RevocationReason where
   renderJsonString = renderRevocationReason
-  parseJsonString = Right . parseRevocationReason
-
-revokesEveryAudit :: RevocationReason -> Bool
-revokesEveryAudit = \case
-  Rotated -> False
-  Compromised -> True
-  Malicious -> True
+  parseJsonString = \case
+    "compromised" -> Right Compromised
+    "malicious" -> Right Malicious
+    other -> Left ("expected \"compromised\" or \"malicious\", got: " <> Text.pack (show other))
 
 renderRevocationReason :: RevocationReason -> Text
 renderRevocationReason = \case
-  Rotated -> "rotated"
   Compromised -> "compromised"
   Malicious -> "malicious"
-
-parseRevocationReason :: Text -> RevocationReason
-parseRevocationReason = \case
-  "rotated" -> Rotated
-  "malicious" -> Malicious
-  _ -> Compromised
