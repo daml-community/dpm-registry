@@ -1,0 +1,51 @@
+cabal-version:      3.14
+name:               dpm-registry-common
+version:            0.1.0.0
+synopsis:           The code that the registry server and the dpm component of the Daml package registry share
+license:            Apache-2.0
+license-file:       LICENSE
+author:             Adriaan Leijnse
+maintainer:         adriaan.leijnse@obsidian.systems
+build-type:         Simple
+
+library
+    ghc-options:      -Wall
+    default-language: GHC2024
+    default-extensions:
+        DuplicateRecordFields
+        OverloadedRecordDot
+        OverloadedStrings
+    exposed-modules:  Audit
+                    , Dar
+                    , DAR.Inspect
+                    , DAR.Manifest
+                    , DarPackages
+                    , DarYaml
+                    , ExternalProcess
+                    , Files
+                    , IdentityRepository
+                    , Oci.Image
+                    , Output
+                    , PublisherSignature
+                    , Signature
+    build-depends:    base ^>=4.22.0.0
+                    , dpm-registry-types
+                    , aeson
+                    , ansi-terminal
+                    , bytestring
+                    , containers
+                    , crypton
+                    , directory
+                    , filepath
+                    , network-uri
+                    , temporary
+                    , text
+                    , time
+                    , transformers
+                    , typed-process
+                    , yaml
+                    , zip-archive
+    hs-source-dirs:   src
+    if arch(wasm32)
+        buildable: False
+

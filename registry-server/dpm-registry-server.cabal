@@ -1,0 +1,84 @@
+cabal-version:      3.14
+name:               dpm-registry-server
+version:            0.1.0.0
+synopsis:           The server of the Daml package registry
+license:            Apache-2.0
+license-file:       LICENSE
+author:             Adriaan Leijnse
+maintainer:         adriaan.leijnse@obsidian.systems
+build-type:         Simple
+
+common shared
+    ghc-options:      -Wall
+    default-language: GHC2024
+    default-extensions:
+        DuplicateRecordFields
+        OverloadedRecordDot
+        OverloadedStrings
+    build-depends:    base ^>=4.22.0.0
+    if arch(wasm32)
+        buildable: False
+
+library
+    import:           shared
+    exposed-modules:  Config
+                    , DAR.Artifact
+                    , DAR.LfVersion
+                    , IndexEntry
+                    , Oci.Distribution
+                    , UpgradeCheck
+                    , UploadAuthorization
+                    , UploadResources
+    build-depends:    dpm-registry-types
+                    , dpm-registry-common
+                    , aeson
+                    , base64-bytestring
+                    , bytestring
+                    , containers
+                    , http-types
+                    , servant
+                    , servant-client
+                    , text
+                    , time
+                    , wai
+    hs-source-dirs:   src
+
+executable dpm-registry-server
+    import:           shared
+
+    main-is:          Main.hs
+
+    ghc-options:      -threaded
+
+    build-depends:    dpm-registry-server
+                    , dpm-registry-types
+                    , dpm-registry-common
+                    , http-client
+                    , http-client-tls
+                    , http-types
+                    , mtl
+                    , aeson
+                    , bytestring
+                    , containers
+                    , directory
+                    , filepath
+                    , servant
+                    , servant-client
+                    , servant-multipart
+                    , servant-server
+                    , vault
+                    , stm
+                    , text
+                    , warp
+                    , wai
+                    , wai-extra
+                    , random
+                    , temporary
+                    , time
+                    , transformers
+                    , typed-process
+                    , unliftio
+                    , uuid
+                    , zip-archive
+
+    hs-source-dirs:   exe

@@ -1,0 +1,88 @@
+cabal-version:      3.14
+name:               dpm-registry
+version:            0.0.1
+synopsis:           The dpm component of the Daml package registry
+license:            Apache-2.0
+license-file:       LICENSE
+author:             Adriaan Leijnse
+maintainer:         adriaan.leijnse@obsidian.systems
+build-type:         Simple
+
+common shared
+    ghc-options:      -Wall
+    default-language: GHC2024
+    default-extensions:
+        DuplicateRecordFields
+        OverloadedRecordDot
+        OverloadedStrings
+    build-depends:    base ^>=4.22.0.0
+    if arch(wasm32)
+        buildable: False
+
+library
+    import:           shared
+    hs-source-dirs:   src
+    exposed-modules:  Command
+                    , CommandLine
+                    , DamlYaml
+                    , DamlYaml.Edit
+                    , DarUpload
+                    , Describe
+                    , Environment
+                    , IdentityClone
+                    , InstalledDar
+                    , RegistryIndex
+                    , Resolve
+                    , Solve
+                    , SourceArchive
+    build-depends:    dpm-registry-types
+                    , dpm-registry-common
+                    , aeson
+                    , ansi-terminal
+                    , base64-bytestring
+                    , bytestring
+                    , conduit
+                    , containers
+                    , directory
+                    , filepath
+                    , http-client
+                    , http-client-tls
+                    , http-types
+                    , libyaml
+                    , mtl
+                    , optparse-applicative
+                    , pubgrub
+                    , servant
+                    , servant-client
+                    , servant-client-core
+                    , servant-multipart
+                    , servant-multipart-client
+                    , temporary
+                    , text
+                    , time
+                    , transformers
+                    , typed-process
+                    , unliftio
+                    , yaml
+                    , zip-archive
+
+executable dpm-registry
+    import:           shared
+    hs-source-dirs:   exe
+    main-is:          Main.hs
+    ghc-options:      -threaded
+    build-depends:    dpm-registry
+                    , text
+
+executable dpm-registry-publish-dar
+    import:           shared
+    hs-source-dirs:   exe
+    main-is:          PublishDar.hs
+    ghc-options:      -threaded
+    build-depends:    dpm-registry
+                    , dpm-registry-types
+                    , dpm-registry-common
+                    , aeson
+                    , bytestring
+                    , optparse-applicative
+                    , text

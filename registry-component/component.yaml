@@ -1,0 +1,7 @@
+apiVersion: digitalasset.com/v1
+kind: Component
+spec:
+  commands:
+    - name: registry
+      path: ./dpm-registry
+      desc: "Daml package registry"

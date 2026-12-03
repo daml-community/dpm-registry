@@ -1,0 +1,160 @@
+{
+  "3.5.2": {
+    "manifest-sdk-versions": [
+      "3.5.2",
+      "3.5.8"
+    ],
+    "components": {
+      "damlc": "3.5.2",
+      "daml-script": "3.5.2"
+    },
+    "lf-version": "2.2",
+    "packages": [
+      {
+        "package-id": "11978acf1971ebffa32ef626228faaf06526c0693e80117558f2abc795274368",
+        "package-name": "daml-prim",
+        "package-version": "0.0.0"
+      },
+      {
+        "package-id": "ee33fb70918e7aaa3d3fc44d64a399fb2bf5bcefc54201b1690ecd448551ba88",
+        "package-name": "daml-prim-DA-Exception-ArithmeticError",
+        "package-version": "1.0.0"
+      },
+      {
+        "package-id": "6da1f43a10a179524e840e7288b47bda213339b0552d92e87ae811e52f59fc0e",
+        "package-name": "daml-prim-DA-Exception-AssertionFailed",
+        "package-version": "1.0.0"
+      },
+      {
+        "package-id": "f181cd661f7af3a60bdaae4b0285a2a67beb55d6910fc8431dbae21a5825ec0f",
+        "package-name": "daml-prim-DA-Exception-GeneralError",
+        "package-version": "1.0.0"
+      },
+      {
+        "package-id": "91e167fa7a256f21f990c526a0a0df840e99aeef0e67dc1f5415b0309486de74",
+        "package-name": "daml-prim-DA-Exception-PreconditionFailed",
+        "package-version": "1.0.0"
+      },
+      {
+        "package-id": "0e4a572ab1fb94744abb02243a6bbed6c78fc6e3c8d3f60c655f057692a62816",
+        "package-name": "daml-prim-DA-Internal-Erased",
+        "package-version": "1.0.0"
+      },
+      {
+        "package-id": "e5411f3d75f072b944bd88e652112a14a3d409c491fd9a51f5f6eede6d3a3348",
+        "package-name": "daml-prim-DA-Internal-NatSyn",
+        "package-version": "1.0.0"
+      },
+      {
+        "package-id": "ab068e2f920d0e06347975c2a342b71f8b8e3b4be0f02ead9442caac51aa8877",
+        "package-name": "daml-prim-DA-Internal-PromotedText",
+        "package-version": "1.0.0"
+      },
+      {
+        "package-id": "5aee9b21b8e9a4c4975b5f4c4198e6e6e8469df49e2010820e792f393db870f4",
+        "package-name": "daml-prim-DA-Types",
+        "package-version": "1.0.0"
+      },
+      {
+        "package-id": "fcee8dfc1b81c449b421410edd5041c16ab59c45bbea85bcb094d1b17c3e9df7",
+        "package-name": "daml-prim-GHC-Prim",
+        "package-version": "1.0.0"
+      },
+      {
+        "package-id": "19f0df5fdaf5a96e137b6ea885fdb378f37bd3166bd9a47ee11518e33fa09a20",
+        "package-name": "daml-prim-GHC-Tuple",
+        "package-version": "1.0.0"
+      },
+      {
+        "package-id": "e7e0adfa881e7dbbb07da065ae54444da7c4bccebcb8872ab0cb5dcf9f3761ce",
+        "package-name": "daml-prim-GHC-Types",
+        "package-version": "1.0.0"
+      },
+      {
+        "package-id": "8801f4e389d8ca3188d9fa95adffb4e5f7ce8ea8e491872c9a2722903dc6de08",
+        "package-name": "daml-stdlib",
+        "package-version": "3.5.2"
+      },
+      {
+        "package-id": "a1fa18133ae48cbb616c4c148e78e661666778c3087d099067c7fe1868cbb3a1",
+        "package-name": "daml-stdlib-DA-Action-State-Type",
+        "package-version": "1.0.0"
+      },
+      {
+        "package-id": "fa79192fe1cce03d7d8db36471dde4cf6c96e6d0f07e1c391dd49e355af9b38c",
+        "package-name": "daml-stdlib-DA-Date-Types",
+        "package-version": "1.0.0"
+      },
+      {
+        "package-id": "86d888f34152dae8729900966b44abcb466b9c111699678de58032de601d2b04",
+        "package-name": "daml-stdlib-DA-Internal-Down",
+        "package-version": "1.0.0"
+      },
+      {
+        "package-id": "7adc4c2d07fa3a51173c843cba36e610c1168b2dbbf53076e20c0092eae8763d",
+        "package-name": "daml-stdlib-DA-Internal-Fail-Types",
+        "package-version": "1.0.0"
+      },
+      {
+        "package-id": "c280cc3ef501d237efa7b1120ca3ad2d196e089ad596b666bed59a85f3c9a074",
+        "package-name": "daml-stdlib-DA-Internal-Interface-AnyView-Types",
+        "package-version": "1.0.0"
+      },
+      {
+        "package-id": "cae345b5500ef6f84645c816f88b9f7a85a9f3c71697984abdf6849f81e80324",
+        "package-name": "daml-stdlib-DA-Logic-Types",
+        "package-version": "1.0.0"
+      },
+      {
+        "package-id": "52854220dc199884704958df38befd5492d78384a032fd7558c38f00e3d778a2",
+        "package-name": "daml-stdlib-DA-Monoid-Types",
+        "package-version": "1.0.0"
+      },
+      {
+        "package-id": "bde4bd30749e99603e5afa354706608601029e225d4983324d617825b634253a",
+        "package-name": "daml-stdlib-DA-NonEmpty-Types",
+        "package-version": "1.0.0"
+      },
+      {
+        "package-id": "bfda48f9aa2c89c895cde538ec4b4946c7085959e031ad61bde616b9849155d7",
+        "package-name": "daml-stdlib-DA-Random-Types",
+        "package-version": "1.0.0"
+      },
+      {
+        "package-id": "d095a2ccf6dd36b2415adc4fa676f9191ba63cd39828dc5207b36892ec350cbc",
+        "package-name": "daml-stdlib-DA-Semigroup-Types",
+        "package-version": "1.0.0"
+      },
+      {
+        "package-id": "c3bb0c5d04799b3f11bad7c3c102963e115cf53da3e4afcbcfd9f06ebd82b4ff",
+        "package-name": "daml-stdlib-DA-Set-Types",
+        "package-version": "1.0.0"
+      },
+      {
+        "package-id": "60c61c542207080e97e378ab447cc355ecc47534b3a3ebbff307c4fb8339bc4d",
+        "package-name": "daml-stdlib-DA-Stack-Types",
+        "package-version": "1.0.0"
+      },
+      {
+        "package-id": "b70db8369e1c461d5c70f1c86f526a29e9776c655e6ffc2560f95b05ccb8b946",
+        "package-name": "daml-stdlib-DA-Time-Types",
+        "package-version": "1.0.0"
+      },
+      {
+        "package-id": "3cde94fe9be5c700fc1d9a8ad2277e2c1214609f8c52a5b4db77e466875b8cb7",
+        "package-name": "daml-stdlib-DA-Validation-Types",
+        "package-version": "1.0.0"
+      },
+      {
+        "package-id": "6f8e6085f5769861ae7a40dccd618d6f747297d59b37cab89b93e2fa80b0c024",
+        "package-name": "ghc-stdlib-DA-Internal-Any",
+        "package-version": "1.0.0"
+      },
+      {
+        "package-id": "9e70a8b3510d617f8a136213f33d6a903a10ca0eeec76bb06ba55d1ed9680f69",
+        "package-name": "ghc-stdlib-DA-Internal-Template",
+        "package-version": "1.0.0"
+      }
+    ]
+  }
+}

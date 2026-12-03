@@ -1,0 +1,14 @@
+# Per-checkout zot state
+.zot/
+
+# Per-checkout registry server state
+.registry-server/
+
+# direnv's nix profile links
+.direnv/
+
+# nix build result symlinks
+result
+result-*
+
+dist-newstyle

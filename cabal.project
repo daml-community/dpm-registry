@@ -1,0 +1,25 @@
+packages:
+  registry-component
+  registry-common
+  registry-server
+  registry-types
+
+allow-newer: *:*
+
+constraints:
+    network-control < 0.2
+
+-- network 3.2.8 sets IP_MTU_DISCOVER on every IPv4 socket. Windows 8.1 and
+-- Wine reject the option, so every IPv4 connection fails:
+-- https://github.com/haskell/network/issues/608
+if os(windows)
+  constraints: network < 3.2.8
+
+-- pubgrub 0.1.0.0, the release on Hackage. The Hackage index of haskell.nix
+-- and of the dev shell's cabal predate it.
+source-repository-package
+    type: git
+    location: https://github.com/tweag/pubgrub-hs
+    tag: 9ac54ca6ab946e03c8dfc99314f146b0e2aea120
+    subdir: pubgrub
+    --sha256: 09ng2nvj7cbvfpll6vcxlwr9svp0kj44izb7hnr2cyb883m5i8w7
