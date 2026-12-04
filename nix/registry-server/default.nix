@@ -8,6 +8,7 @@ let
   # The server runs dpm for damlc inspect-dar and upgrade-check, which is a
   # Java component, git and gittuf to sync the identity repository, gpg and
   # gpgv to check signatures, and timeout to stop a hanging upgrade check.
+  # damlc starts through an sh script that runs coreutils, so it needs sh.
   dpm-registry-server =
     let
       unwrappedServer = haskellProject.hsPkgs.dpm-registry-server.components.exes.dpm-registry-server;
@@ -24,6 +25,7 @@ let
             pkgs.lib.makeBinPath (
               with pkgs;
               [
+                bash
                 coreutils
                 dpm
                 git
