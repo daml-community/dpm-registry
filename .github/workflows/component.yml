@@ -47,9 +47,17 @@ jobs:
       - name: Set CABAL_DIR
         run: echo "CABAL_DIR=$RUNNER_TEMP/cabal" >> "$GITHUB_ENV"
 
+      - uses: haskell-actions/setup@v2
+        id: setup
+        if: runner.os != 'Linux'
+        with:
+          ghc-version: ${{ env.GHC_VERSION }}
+          cabal-version: ${{ env.CABAL_VERSION }}
+
+      # haskell-actions/setup sets cabal's store-dir to a directory of its own.
       - uses: actions/cache@v4
         with:
-          path: ${{ runner.temp }}/cabal/store
+          path: ${{ steps.setup.outputs.cabal-store || format('{0}/cabal/store', runner.temp) }}
           key: cabal-${{ matrix.platform }}-ghc-${{ env.GHC_VERSION }}-${{ hashFiles('cabal.project', 'cabal.project.freeze', 'cabal.project.release', '**/*.cabal') }}
           restore-keys: |
             cabal-${{ matrix.platform }}-ghc-${{ env.GHC_VERSION }}-
@@ -67,12 +75,6 @@ jobs:
             sh scripts/build-component-alpine.sh "$COMPONENT_DIRECTORY"
           # The container writes as root.
           sudo chown -R "$(id -u):$(id -g)" "$CABAL_DIR" .
-
-      - uses: haskell-actions/setup@v2
-        if: runner.os != 'Linux'
-        with:
-          ghc-version: ${{ env.GHC_VERSION }}
-          cabal-version: ${{ env.CABAL_VERSION }}
 
       - name: Build
         if: runner.os != 'Linux'
