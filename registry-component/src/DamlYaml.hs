@@ -59,7 +59,7 @@ import Types.RegistryUrl (RegistryUrl)
 import System.FilePath ((</>))
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
-import Types.Index (AuditPolicy (..), DistinctPaths (..), OciRegistry (..), PackagePath, parsePackagePath, renderPackagePath)
+import Types.Index (AuditPolicy (..), DistinctPaths (..), OciRegistry (..), PackagePath, auditPolicyChoices, parseAuditPolicy, parsePackagePath, renderAuditPolicy, renderPackagePath)
 import GHC.Generics (Generic)
 import Types.Shared (AsJsonString (..), Category, IdentityName, JsonString (..), PackageName, SdkVersion, VersionNumber, WithJsonOptions (..), parseSdkVersion)
 
@@ -207,24 +207,16 @@ instance FromJSON RegistryEntry where
           -- The last word is the audit policy marker, if present.
           (constraintSource, auditPolicy) = case Text.breakOnEnd " " (Text.strip afterPath) of
             (beforeKeyword, keyword)
-              | Just policy <- lookup keyword [(auditPolicyKeyword policy, policy) | policy <- [minBound ..]] ->
+              | Right policy <- parseAuditPolicy keyword ->
                   (Text.strip beforeKeyword, Just policy)
             _ -> (Text.strip afterPath, Nothing)
-    _ -> fail "a registry dependency must be a package path and a version constraint, optionally followed by 'audited', 'prefer-audited' or 'unaudited'"
+    _ -> fail ("a registry dependency must be a package path and a version constraint, optionally followed by " <> Text.unpack auditPolicyChoices)
 
 renderRegistryEntry :: RegistryEntry -> Text
 renderRegistryEntry entry =
   Text.unwords $
     [renderPackagePath entry.path, constraintText entry.constraint]
-      <> maybe [] (pure . auditPolicyKeyword) entry.auditPolicy
-
--- | The word after the constraint of a registry entry that overrides the
--- project's audit policy.
-auditPolicyKeyword :: AuditPolicy -> Text
-auditPolicyKeyword = \case
-  RequireAudits -> "audited"
-  PreferAudits -> "prefer-audited"
-  AllowUnaudited -> "unaudited"
+      <> maybe [] (pure . renderAuditPolicy) entry.auditPolicy
 
 -- | The name of an entry of artifact-locations, in the form that dpm accepts:
 -- @\@@ and then letters, digits, @_@ and @-@.
@@ -334,7 +326,7 @@ parseDamlYaml document = do
         description <- registryFields .:? "description"
         categories <- registryFields .:? "categories" .!= Set.empty
         artifactLocation <- registryFields .:? "artifact-location"
-        auditPolicy <- registryFields .:? "audit-policy" .!= AllowUnaudited
+        auditPolicy <- registryFields .:? "audit-policy" .!= PreferAudits
         pure Registry {url, identityRepository, author, description, categories, artifactLocation, auditPolicy})) fields "registry"
       name <- fields .: "name"
       version <- fields .: "version"

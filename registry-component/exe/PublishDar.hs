@@ -63,7 +63,7 @@ main = do
               "METADATA has the fields provider, description, categories, registry-dependencies and, optionally, audit-policy. \
               \A registry dependency is a package path and a constraint, as in daml.yaml, for example \"acme/lib ^2.0.0\". \
               \Its version is the version in the DAR. \
-              \audit-policy is require, prefer or none (the default), and audited, prefer-audited or unaudited after the constraint of a dependency overrides the policy."
+              \audit-policy is audited, prefer-audited or ignore-audits."
         )
   environment <- readEnvironment
   result <- catchFailures $ do
