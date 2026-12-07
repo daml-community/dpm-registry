@@ -18,7 +18,7 @@ import qualified Data.Text as Text
 import Data.Text.Encoding (encodeUtf8)
 import ExternalProcess (requireProgram)
 import Oci.Image (sha256Hexadecimal)
-import System.Directory (Permissions (executable), doesFileExist, getHomeDirectory, getPermissions)
+import System.Directory (Permissions (executable), doesFileExist, getAppUserDataDirectory, getPermissions)
 import System.Environment (lookupEnv)
 import System.FilePath ((</>))
 
@@ -29,8 +29,9 @@ data Environment = Environment
   , dpmBinary :: Maybe FilePath
     -- ^ @DPM_BIN_PATH@, the dpm binary that runs the component.
   , dpmHome :: FilePath
-    -- ^ @DPM_HOME@, or @~/.dpm@. dpm passes @DPM_HOME@ to a component only
-    -- when the user sets it, so we repeat dpm's default.
+    -- ^ @DPM_HOME@, or dpm's default: @~/.dpm@, and @%APPDATA%\\dpm@ on
+    -- Windows. dpm passes @DPM_HOME@ to a component only when the user sets
+    -- it, so we repeat dpm's default.
   , componentRegistry :: Text
     -- ^ @DPM_REGISTRY@, or the default of dpm: the OCI registry that dpm
     -- downloads components such as @damlc:3.5.2@ from.
@@ -43,7 +44,7 @@ readEnvironment :: IO Environment
 readEnvironment = do
   projectDirectory <- variable "DAML_PACKAGE"
   dpmBinary <- variable "DPM_BIN_PATH"
-  dpmHome <- maybe ((</> ".dpm") <$> getHomeDirectory) pure =<< variable "DPM_HOME"
+  dpmHome <- maybe (getAppUserDataDirectory "dpm") pure =<< variable "DPM_HOME"
   componentRegistry <- maybe defaultComponentRegistry Text.pack <$> variable "DPM_REGISTRY"
   noColor <- isJust <$> variable "NO_COLOR"
   pure Environment {projectDirectory, dpmBinary, dpmHome, componentRegistry, noColor}
