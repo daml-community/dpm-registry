@@ -157,7 +157,8 @@ editDamlYaml content edit = do
                       , newValues = KeyMap.singleton "artifact-locations" locations
                       }
               _ -> setSection "artifact-locations" locations
-        -- The audit-policy line lists the policies in a comment.
+        -- A comment explains the audit policies next to audit-policy, where
+        -- users change it.
         let registryFields =
               [ "url" .= renderRegistryUrl registryUrl
               , "identity-repository" .= identityRepository
@@ -166,10 +167,18 @@ editDamlYaml content edit = do
               , "categories" .= emptyArray
               , "artifact-location" .= locationName
               ]
-            auditPolicyLines =
-              [ "  " <> line <> " # options: " <> Text.intercalate " | " (map renderAuditPolicy [minBound ..])
-              | line <- renderMappingEntry "audit-policy" (toJSON PreferAudits)
+            auditPolicyComment =
+              [ "# Which versions of the registry dependencies to use. A dependency can"
+              , "# override it with the same word after its constraint."
               ]
+                <> [ "#   " <> Text.justifyLeft 16 ' ' (renderAuditPolicy policy) <> description
+                   | (policy, description) <-
+                       [ (RequireAudits, "only audited versions")
+                       , (PreferAudits, "audited versions where the constraints allow it")
+                       , (IgnoreAudits, "the newest versions, audited or not")
+                       ]
+                   ]
+            auditPolicyLines = map ("  " <>) (auditPolicyComment <> renderMappingEntry "audit-policy" (toJSON PreferAudits))
             registryChange =
               (setSection "registry" (object (registryFields <> ["audit-policy" .= PreferAudits])))
                 { newLines = renderMappingEntry "registry" (object registryFields) <> auditPolicyLines

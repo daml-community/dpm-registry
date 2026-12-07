@@ -116,7 +116,7 @@ uploadMetadataForDar metadata statedBuildVersions index darFile = do
         , entry.mainPackageId /= inspection.mainPackageId
         , Map.member entry.mainPackageId inspection.packages
         ]
-      projectAuditPolicy = fromMaybe AllowUnaudited metadata.auditPolicy
+      projectAuditPolicy = fromMaybe PreferAudits metadata.auditPolicy
       pinned entry
         | not (Map.member entry.path entries) = Left (PackageNotInIndex entry.path)
         | otherwise =

@@ -14,7 +14,7 @@ import IdentityClone (defaultIdentityRepository)
 import IdentityRepository (GittufCheck (..))
 import Options.Applicative
 import System.Exit (ExitCode (..))
-import Types.Index (AuditPolicy (..), PackagePath, parsePackagePath)
+import Types.Index (AuditPolicy (..), PackagePath, parsePackagePath, renderAuditPolicy)
 import Types.RegistryUrl (RegistryUrl, defaultRegistryUrl, parseRegistryUrl, renderRegistryUrl)
 import Types.Shared (IdentityName, SdkVersion, VersionNumber, parseIdentityName, parseSdkVersion, parseVersionNumber)
 
@@ -66,7 +66,13 @@ commandLineParser =
     commandOf "init" "Prepare daml.yaml for the registry plugin" initParser
       <> commandOf "sync" "Fetch the latest registry data" (Sync <$> verifyGittufSwitch)
       <> commandOf "update" "Pin the dependencies to the newest versions matching the constraints" (Update <$> allowAuditDowngradeSwitch <*> damlYamlWriteOptions)
-      <> commandOf "add" "Add a registry dependency and update the pins" addParser
+      <> command
+        "add"
+        ( info
+            addParser
+            ( progDesc "Add a registry dependency and update the pins"
+            )
+        )
       <> commandOf
         "remove"
         "Remove a registry dependency and update the pins"
@@ -146,24 +152,13 @@ commandLineParser =
               )
           )
         <*> optional
-          ( flag'
-              RequireAudits
-              ( long "audited"
-                  <> help "Use only audited versions of the package"
-              )
-              <|> flag'
-                PreferAudits
-                ( long "prefer-audited"
-                    <> help "Use audited versions of the package, if available"
-                )
-              <|> flag'
-                AllowUnaudited
-                ( long "unaudited"
-                    <> help "Allow unaudited versions of the package"
-                )
+          ( auditPolicyFlag RequireAudits "Use only audited versions of the package"
+              <|> auditPolicyFlag PreferAudits "Use audited versions of the package if the constraints allow it"
+              <|> auditPolicyFlag IgnoreAudits "Use the newest version of the package according to the constraints, ignoring audited status"
           )
         <*> allowAuditDowngradeSwitch
         <*> damlYamlWriteOptions
+    auditPolicyFlag policy description = flag' policy (long (Text.unpack (renderAuditPolicy policy)) <> help description)
     auditParser =
       AuditDar
         <$> ( AuditOptions

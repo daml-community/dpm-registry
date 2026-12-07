@@ -44,6 +44,7 @@ import RegistryIndex (indexSyncHint, versionsByOciReference)
 import Solve (DeclaredBound (..), Entry (..), EntryVersion (..), ForbiddenReason (..), SolveFailure (..), joinVersions, joinWithAnd, solveEntries)
 import Types.Index
   ( AuditPolicy (..)
+  , renderAuditPolicy
   , ClosureError
   , Index (..)
   , IndexEntries
@@ -130,7 +131,7 @@ instance Exception ResolveError where
     AuditDowngrade {refusedDowngrades} ->
       Text.intercalate "\n" $
         concat
-          [ (packageText <> " has the audit policy \"prefer\", and this command would give it unaudited versions")
+          [ (packageText <> " has the audit policy \"" <> renderAuditPolicy PreferAudits <> "\", and this command would give it unaudited versions")
               : map
                 ("  " <>)
                 ( ["the project has only audited versions of " <> packageText <> " now: " <> joinWithAnd (map renderVersionNumber refused.auditedVersionsNow)]
@@ -400,7 +401,7 @@ addsNewDars = any $ \case
   _ -> False
 
 -- | Hints to add @--audited@. An entry gets one when it doesn't have an audit
--- policy, the project's is 'AllowUnaudited', the solution has unaudited
+-- policy, the project's is 'IgnoreAudits', the solution has unaudited
 -- versions of its package, and a solve with audits on the entry succeeds.
 auditHints :: Index -> DamlYaml -> Solution -> [Text]
 auditHints index damlYaml solution =
@@ -417,7 +418,7 @@ auditHints index damlYaml solution =
       ]
     | entry <- damlYaml.registryDependencies
     , isNothing entry.auditPolicy
-    , damlYaml.registry.auditPolicy == AllowUnaudited
+    , damlYaml.registry.auditPolicy == IgnoreAudits
     , Just versionsOfEntry <- [Map.lookup entry.path entries]
     , let unauditedVersions = unauditedSelectedVersions solution entry.path
     , not (null unauditedVersions)
@@ -562,7 +563,9 @@ unmetAuditPreferenceReasons unmet = case unmet.cause of
              <> " (contained by "
              <> packageText
              <> ") has the audit policy "
-             <> (case policy of PreferAudits -> "\"prefer\" too"; _ -> "\"require\"")
+             <> "\""
+             <> renderAuditPolicy policy
+             <> (if policy == PreferAudits then "\" too" else "\"")
              <> ", so "
              <> renderPackagePath path
              <> " goes first"
@@ -597,7 +600,9 @@ auditPreferenceNotices index damlYaml solution allowAuditDowngrade = do
         , line <-
             ( "Warning: "
                 <> packageText
-                <> " has the audit policy \"prefer\", but the project uses "
+                <> " has the audit policy \""
+                <> renderAuditPolicy PreferAudits
+                <> "\", but the project uses "
                 <> joinVersions unmet.packagePath unmet.unauditedVersions
                 <> " (unaudited)"
             )

@@ -23,6 +23,8 @@ module Types.Index
   , renderIncompatibleDependencies
   , AuditPolicy (..)
   , renderAuditPolicy
+  , parseAuditPolicy
+  , auditPolicyChoices
   , PackagePath (..)
   , renderPackagePath
   , renderPackageVersion
@@ -248,8 +250,9 @@ renderIncompatibleDependencies problems =
 
 -- | Whether a project accepts versions of a registry dependency that are not
 -- audited. 'PreferAudits' accepts them only when no solution uses only audited
--- versions.
-data AuditPolicy = RequireAudits | PreferAudits | AllowUnaudited
+-- versions, and 'IgnoreAudits' picks the newest versions whether they are
+-- audited or not.
+data AuditPolicy = RequireAudits | PreferAudits | IgnoreAudits
   deriving stock (Eq, Show, Enum, Bounded)
   deriving (FromJSON, ToJSON) via AsJsonString AuditPolicy
 
@@ -257,16 +260,23 @@ instance JsonString AuditPolicy where
   renderJsonString = renderAuditPolicy
   parseJsonString = parseAuditPolicy
 
+-- | The same word sets the policy in registry.audit-policy, after the
+-- constraint of a registry dependency, and as a flag of @add@.
 renderAuditPolicy :: AuditPolicy -> Text
 renderAuditPolicy = \case
-  RequireAudits -> "require"
-  PreferAudits -> "prefer"
-  AllowUnaudited -> "none"
+  RequireAudits -> "audited"
+  PreferAudits -> "prefer-audited"
+  IgnoreAudits -> "ignore-audits"
 
 parseAuditPolicy :: Text -> Either Text AuditPolicy
 parseAuditPolicy text =
-  maybe (Left ("invalid audit policy " <> text <> ": the audit policy must be \"require\", \"prefer\" or \"none\"")) Right $
+  maybe (Left ("invalid audit policy " <> text <> ": the audit policy must be " <> auditPolicyChoices)) Right $
     lookup text [(renderAuditPolicy policy, policy) | policy <- [minBound ..]]
+
+auditPolicyChoices :: Text
+auditPolicyChoices = quoted RequireAudits <> ", " <> quoted PreferAudits <> " or " <> quoted IgnoreAudits
+  where
+    quoted policy = "\"" <> renderAuditPolicy policy <> "\""
 
 data PackagePath = PackagePath
   { provider :: IdentityName
