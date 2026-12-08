@@ -36,7 +36,7 @@ import DamlYaml.Edit
 import DAR.Inspect (DarInspection (..), InspectError)
 import Describe (DescribeError, dependencyTree, describePackage, searchPackages)
 import Environment (Environment (..), EnvironmentError, requireDpmBinary, requireProjectDirectory)
-import IdentityClone (CloneError, defaultIdentityRepository, projectIdentityRepositoryUrl, readIdentityRepositoryClone, syncIdentityRepository)
+import IdentityClone (CloneError, defaultIdentityRepository, projectIdentityRepositoryUrl, readIdentityRepositoryClone, readIdentityRepositoryRevision, syncIdentityRepository)
 import IdentityRepository (GittufCheck (..), canonicalRepositoryUrl)
 import InstalledDar (InstalledDarVerificationError, verifyInstalledDars)
 import Oci.Image (sha256Of)
@@ -250,7 +250,8 @@ runCommandLine environment = \case
             <$> (either throwIO pure . identityRepositoryOf . snd =<< readDamlYamlDocument (damlYamlPath projectDirectory))
         Nothing -> pure defaultIdentityRepository
     _ <- syncIdentityRepository environment options.gittufCheck url
-    (commit, repository) <- readIdentityRepositoryClone environment url
+    (commit, repository) <-
+      maybe (readIdentityRepositoryClone environment url) (readIdentityRepositoryRevision environment options.gittufCheck url) options.revision
     outputSupportsColour <- hSupportsANSI stdout
     let auditResult = AuditResult {commit, mainPackage = darFile.darInspection.mainPackage, reports = checkReports repository darFile.darDigest}
     writeStyledLines (renderAuditResult (Style (not environment.noColor && outputSupportsColour)) auditResult)

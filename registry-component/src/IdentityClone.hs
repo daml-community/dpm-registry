@@ -5,17 +5,21 @@ module IdentityClone
   , CloneError (..)
   , syncIdentityRepository
   , readIdentityRepositoryClone
+  , readIdentityRepositoryRevision
   ) where
 
-import Control.Exception (Exception (..), handle, throwIO)
-import Control.Monad (unless)
+import Control.Exception (Exception (..), finally, handle, throwIO)
+import Control.Monad (unless, void, when)
 import Data.Text (Text)
 import qualified Data.Text as Text
 import Environment (Environment, cacheDirectory, hashedName)
-import ExternalProcess (ProcessError)
-import IdentityRepository (GittufCheck, RepositoryError, SyncError, canonicalRepositoryUrl, gitOutput, isRemoteRepositoryUrl, readIdentityRepository, renderRepositoryError, syncClone)
+import ExternalProcess (OutputMode (..), ProcessError, runProgram)
+import IdentityRepository (GittufCheck (..), RepositoryError, SyncError, canonicalRepositoryUrl, gitOutput, isRemoteRepositoryUrl, readIdentityRepository, renderRepositoryError, syncClone)
 import System.Directory (doesDirectoryExist)
+import System.Exit (ExitCode (..))
 import System.FilePath (isAbsolute, (</>))
+import System.IO.Temp (withSystemTempDirectory)
+import System.Process.Typed (proc, setWorkingDir)
 import Types.Audit (IdentityRepository)
 import Types.Shared (CommitHash (..))
 
@@ -36,6 +40,8 @@ data CloneError
   = SyncFailed {repositoryUrl :: Text, syncError :: SyncError}
   | CloneMissing {repositoryUrl :: Text}
   | CloneUnreadable {repositoryUrl :: Text, commit :: CommitHash, repositoryError :: RepositoryError}
+  | RevisionUnknown {repositoryUrl :: Text, revision :: Text}
+  | RevisionNotVerified {repositoryUrl :: Text, revision :: Text}
 
 instance Show CloneError where
   show = displayException
@@ -47,6 +53,14 @@ instance Exception CloneError where
       "the cache does not have a clone of the identities & audits repository " <> url <> "\n  to clone it, run `dpm registry sync`"
     CloneUnreadable {repositoryUrl, commit = CommitHash commitText, repositoryError} ->
       "the identities & audits repository " <> repositoryUrl <> " at commit " <> commitText <> ": " <> renderRepositoryError repositoryError
+    RevisionUnknown {repositoryUrl, revision} ->
+      "the identities & audits repository " <> repositoryUrl <> " does not have the commit " <> revision
+    RevisionNotVerified {repositoryUrl, revision} ->
+      "the commit "
+        <> revision
+        <> " is not in the history of the default branch of "
+        <> repositoryUrl
+        <> ", so the gittuf check does not cover it"
 
 -- | The canonical URL, and the path of its clone in the cache.
 --
@@ -79,3 +93,33 @@ readIdentityRepositoryClone environment configuredUrl = do
   commit <- handle (\(_ :: ProcessError) -> throwIO (CloneMissing url)) (CommitHash <$> gitOutput clonePath ["rev-parse", "HEAD"])
   repository <- either (throwIO . CloneUnreadable url commit) pure =<< readIdentityRepository clonePath
   pure (commit, repository)
+
+-- | Reads the identities & audits repository at a revision of the clone that
+-- 'syncIdentityRepository' stored. Throws a 'CloneError'.
+--
+-- With 'VerifyGittuf', the revision has to be an ancestor of the tip that the
+-- sync checked: gittuf verify-ref checks every entry of the reference state
+-- log, so every commit in the tip's history was pushed under the policy.
+--
+-- The revision is read in a temporary worktree, because the other commands
+-- read the clone's checkout and have to keep getting the tip.
+readIdentityRepositoryRevision :: Environment -> GittufCheck -> Text -> Text -> IO (CommitHash, IdentityRepository)
+readIdentityRepositoryRevision environment gittufCheck configuredUrl revision = do
+  (url, clonePath) <- cloneOf environment configuredUrl
+  let git arguments = gitOutput clonePath arguments
+  commitText <-
+    handle (\(_ :: ProcessError) -> throwIO (RevisionUnknown url revision)) $
+      git ["rev-parse", "--verify", "--end-of-options", Text.unpack revision <> "^{commit}"]
+  when (gittufCheck == VerifyGittuf) $ do
+    (isAncestor, _, _) <-
+      runProgram "git" "git merge-base --is-ancestor" "check the revision of the identities & audits repository" CaptureOutput (`elem` [ExitSuccess, ExitFailure 1]) $
+        setWorkingDir clonePath (proc "git" ["merge-base", "--is-ancestor", Text.unpack commitText, "HEAD"])
+    when (isAncestor /= ExitSuccess) (throwIO (RevisionNotVerified url revision))
+  let commit = CommitHash commitText
+  withSystemTempDirectory "identity-repository-revision" $ \directory -> do
+    let worktree = directory </> "worktree"
+    -- A worktree of an earlier run that didn't finish stays registered.
+    void (git ["worktree", "prune"])
+    void (git ["worktree", "add", "--quiet", "--detach", worktree, Text.unpack commitText])
+    repository <- readIdentityRepository worktree `finally` git ["worktree", "remove", "--force", worktree]
+    either (throwIO . CloneUnreadable url commit) (pure . (commit,)) repository

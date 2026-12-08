@@ -22,6 +22,7 @@ data AuditOptions = AuditOptions
   { darPath :: FilePath
   , identityRepository :: Maybe Text
   , gittufCheck :: GittufCheck
+  , revision :: Maybe Text
   }
   deriving stock (Eq, Show)
 
@@ -175,4 +176,11 @@ commandLineParser =
                       )
                   )
                 <*> verifyGittufSwitch
+                <*> optional
+                  ( strOption
+                      ( long "revision"
+                          <> metavar "COMMIT"
+                          <> help "Check against this commit of the identities & audits repository instead of the newest one. With --verify-gittuf, the commit has to be in the gittuf-checked history"
+                      )
+                  )
             )
