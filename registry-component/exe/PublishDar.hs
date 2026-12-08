@@ -2,7 +2,7 @@
 -- the metadata that the DAR doesn't contain.
 module Main (main) where
 
-import Command (activeKeyFingerprint, catchFailures, prepareUpload, uploadPackage)
+import Command (activeKeyFingerprint, catchFailures, prepareUpload, readIndexWithIdentityRepository, uploadPackage)
 import CommandLine (textArgument)
 import Control.Exception (throwIO)
 import Control.Monad (void)
@@ -12,11 +12,14 @@ import DAR.Inspect (DarInspection (..), DarPackage (..))
 import DarUpload (DarUploadError (..), DarUploadMetadata, uploadMetadataForDar)
 import Types.RegistryUrl (RegistryUrl, parseRegistryUrl)
 import Data.Aeson (eitherDecodeFileStrict)
+import Data.Text (Text)
 import qualified Data.Text as Text
 import qualified Data.Text.IO as Text
 import Environment (readEnvironment, requireDpmBinary)
+import IdentityClone (defaultIdentityRepository, syncIdentityRepository)
+import IdentityRepository (GittufCheck (..))
 import Options.Applicative
-import RegistryIndex (readRegistryIndex, syncRegistryIndex)
+import RegistryIndex (syncRegistryIndex)
 import System.Exit (ExitCode (..), exitWith)
 import System.IO (hSetEncoding, stderr, stdout, utf8)
 import Types.Api (PackageFiles (..), UploadMetadataFields (..), UploadPayload (..))
@@ -24,6 +27,7 @@ import Types.Shared (SdkVersion, StatedBuildVersions (..), parseSdkVersion)
 
 data Options = Options
   { registryUrl :: RegistryUrl
+  , identityRepository :: Text
   , licensePath :: FilePath
   , readmePath :: Maybe FilePath
   , changelogPath :: Maybe FilePath
@@ -42,6 +46,13 @@ main = do
       info
         ( ( Options
               <$> option (textArgument parseRegistryUrl) (long "url" <> metavar "URL" <> help "The URL of the registry server")
+              <*> strOption
+                ( long "identity-repository"
+                    <> metavar "URL"
+                    <> value defaultIdentityRepository
+                    <> showDefault
+                    <> help "Git URL of the identities & audits repository"
+                )
               <*> strOption (long "license" <> metavar "FILE" <> help "The license file of the package")
               <*> optional (strOption (long "readme" <> metavar "FILE" <> help "The readme file of the package"))
               <*> optional (strOption (long "changelog" <> metavar "FILE" <> help "The changelog of the package"))
@@ -77,7 +88,8 @@ main = do
     darFile <- readDarFile dpmBinary options.darPath
     -- Complete the metadata with the registry index, and upload.
     void (syncRegistryIndex environment options.registryUrl)
-    index <- readRegistryIndex environment options.registryUrl
+    void (syncIdentityRepository environment SkipGittuf options.identityRepository)
+    index <- readIndexWithIdentityRepository environment options.registryUrl options.identityRepository
     metadataFields <-
       either throwIO pure $
         uploadMetadataForDar

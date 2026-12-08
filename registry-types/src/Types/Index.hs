@@ -34,6 +34,7 @@ module Types.Index
   , unacceptedCategories
   , renderUnacceptedCategories
   , refreshIndex
+  , withIdentityRepository
   , withAudits
   , IndexEntries
   , indexEntries
@@ -350,19 +351,28 @@ renderUnacceptedCategories (UnacceptedCategories unaccepted indexCategories)
 -- drops them. Returns 'Nothing' when nothing changes, so the index keeps its
 -- entity tag.
 refreshIndex :: UTCTime -> OciRegistry -> SdkCatalog -> Set Category -> Text -> CommitHash -> IdentityRepository -> Index -> Maybe Index
-refreshIndex currentTime ociRegistry sdkCatalog categories identityRepositoryUrl commit IdentityRepository {identities, audits} index =
+refreshIndex currentTime ociRegistry sdkCatalog categories identityRepositoryUrl commit identityRepository index =
   refreshedIndex {generatedAt = currentTime} <$ guard (refreshedIndex /= index)
   where
     refreshedIndex =
-      index
-        { ociRegistry
-        , sdkCatalog
-        , categories
-        , identityRepositoryUrl
-        , identityRepositoryCommit = commit
-        , identities
-        , packages = [package {versions = map (withAudits audits) package.versions} | package <- index.packages]
-        }
+      withIdentityRepository
+        identityRepository
+        index
+          { ociRegistry
+          , sdkCatalog
+          , categories
+          , identityRepositoryUrl
+          , identityRepositoryCommit = commit
+          }
+
+-- | Replaces the index's identities and its versions' audits with an identity
+-- repository's.
+withIdentityRepository :: IdentityRepository -> Index -> Index
+withIdentityRepository IdentityRepository {identities, audits} index =
+  index
+    { identities
+    , packages = [package {versions = map (withAudits audits) package.versions} | package <- index.packages]
+    }
 
 withAudits :: Map DarDigest [RepositoryAudit] -> PackageVersion -> PackageVersion
 withAudits repositoryAudits PackageVersion {..} =

@@ -16,7 +16,6 @@ import DamlYaml (DamlYaml)
 import Dar (DarFile (..), readDarFile)
 import qualified Data.ByteString as ByteString
 import Data.Foldable (for_)
-import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Text (Text)
 import qualified Data.Text as Text
@@ -47,21 +46,15 @@ instance Show InstalledDarVerificationError where
 instance Exception InstalledDarVerificationError where
   displayException = Text.unpack . renderInstalledDarVerificationError
 
-verifyInstalledDars
-  :: Environment
-  -> FilePath
-  -> Index
-  -> DamlYaml
-  -> Map IdentityName Identity
-  -> IO (Either InstalledDarVerificationError ())
-verifyInstalledDars environment dpmBinary index damlYaml identities = runExceptT $ do
+verifyInstalledDars :: Environment -> FilePath -> Index -> DamlYaml -> IO (Either InstalledDarVerificationError ())
+verifyInstalledDars environment dpmBinary index damlYaml = runExceptT $ do
   dependencies <- either (throwE . InstalledDarPinningError) pure (readPinnedDependencies index damlYaml)
   for_ dependencies $ \dependency -> do
     packageVersion <-
       maybe (throwE (InstalledDarVersionMissing dependency)) pure $
         lookupIndexVersion dependency.path dependency.pinnedVersion (indexEntries index)
     manifestDigest <- either (throwE . InstalledDarReferenceInvalid dependency) pure (manifestDigestOf packageVersion.ociReference)
-    identity <- maybe (throwE (InstalledDarProviderMissing dependency)) pure (Map.lookup dependency.path.provider identities)
+    identity <- maybe (throwE (InstalledDarProviderMissing dependency)) pure (Map.lookup dependency.path.provider index.identities)
     let artifactDirectory = installedArtifactDirectory environment manifestDigest
         readInstalledFile path =
           either (\_ -> throwE (InstalledDarFilesMissing dependency path)) pure

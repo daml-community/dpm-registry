@@ -4,6 +4,7 @@ module Command
   , runCommandLine
   , catchFailures
   , activeKeyFingerprint
+  , readIndexWithIdentityRepository
   , PreparedUpload
   , prepareUpload
   , uploadMetadataForPayload
@@ -35,8 +36,8 @@ import DamlYaml.Edit
 import DAR.Inspect (DarInspection (..), InspectError)
 import Describe (DescribeError, dependencyTree, describePackage, searchPackages)
 import Environment (Environment (..), EnvironmentError, requireDpmBinary, requireProjectDirectory)
-import IdentityClone (CloneError, defaultIdentityRepository, projectIdentityRepositoryUrl, syncIdentityRepository)
-import IdentityRepository (GittufCheck (..), RepositoryError, canonicalRepositoryUrl, readIdentityRepository, readIdentityRepositoryKeys, renderRepositoryError)
+import IdentityClone (CloneError, defaultIdentityRepository, projectIdentityRepositoryUrl, readIdentityRepositoryClone, syncIdentityRepository)
+import IdentityRepository (GittufCheck (..), canonicalRepositoryUrl)
 import InstalledDar (InstalledDarVerificationError, verifyInstalledDars)
 import Oci.Image (sha256Of)
 import Output (writeLines, writeStyledLines)
@@ -57,14 +58,13 @@ import System.IO.Temp (withSystemTempDirectory)
 import System.Process.Typed (byteStringInput, proc, setEnv, setStdin, setWorkingDir)
 import Types.Api (UploadAuthorization (..), UploadContent (..), UploadMetadata (..), UploadMetadataFields (..), UploadPayload (..), namedPackageFiles)
 import Types.Identity (Fingerprint (..), Identity (..), IdentityKey (..))
-import Types.Index (AuditPolicy, DistinctPaths (..), Index (..), PackagePath (..), PackageVersion (..), renderPackagePath, renderUnacceptedCategories, unacceptedCategories)
+import Types.Index (AuditPolicy, DistinctPaths (..), Index (..), PackagePath (..), PackageVersion (..), renderPackagePath, renderUnacceptedCategories, unacceptedCategories, withIdentityRepository)
 import Types.RegistryUrl (RegistryUrl, renderRegistryUrl)
 import Types.Shared (ArmoredSignature (..), CommitHash (..), DarDigest (..), IdentityName, PackageName, SourceDigest (..), StatedBuildVersions (..), renderArmoredSignature, renderIdentityName, renderPackageName, renderVersionNumber)
 
 data CommandError
   = InvalidConstraintArgument {message :: Text}
   | NotListed {path :: PackagePath}
-  | IdentityRepositoryUnreadable {location :: Text, commit :: CommitHash, repositoryError :: RepositoryError}
   | UnacceptedDependencies {entries :: NonEmpty Text}
   | UnknownIdentity {provider :: IdentityName}
   | IdentityWithoutActiveKey {provider :: IdentityName}
@@ -76,10 +76,8 @@ instance Exception CommandError where
   displayException = Text.unpack . \case
     InvalidConstraintArgument message -> message
     NotListed path -> "the project does not depend on " <> renderPackagePath path
-    IdentityRepositoryUnreadable {location, commit = CommitHash commitHash, repositoryError} ->
-      "the identities & audits repository " <> location <> " at commit " <> commitHash <> ": " <> renderRepositoryError repositoryError
     UnacceptedDependencies {entries} -> Text.intercalate "; " (map renderUnacceptedDependency (toList entries))
-    UnknownIdentity provider -> "the registry index does not have the identity " <> renderIdentityName provider
+    UnknownIdentity provider -> "the identities & audits repository does not have the identity " <> renderIdentityName provider
     IdentityWithoutActiveKey provider -> "the identity " <> renderIdentityName provider <> " does not have an active key"
 
 -- | Catches the exceptions that have a message for the user.
@@ -115,19 +113,11 @@ runDpm dpmBinary projectDirectory command options = do
     runProgram "dpm" ("dpm " <> Text.pack (unwords command)) "build and install the project" InheritOutput (== ExitSuccess) $
       setWorkingDir projectDirectory (setEnv nestedEnvironment (proc dpmBinary (command <> options)))
 
-verifyProjectInstalledDars :: Environment -> GittufCheck -> Index -> DamlYaml -> IO ()
-verifyProjectInstalledDars environment gittufCheck index damlYaml =
+verifyProjectInstalledDars :: Environment -> Index -> DamlYaml -> IO ()
+verifyProjectInstalledDars environment index damlYaml =
   unless (null damlYaml.registryDependencies) $ do
-    projectDirectory <- requireProjectDirectory environment
-    let repositoryUrl = projectIdentityRepositoryUrl projectDirectory damlYaml.registry.identityRepository
-    (clonePath, commit) <- syncIdentityRepository environment gittufCheck repositoryUrl
-    verifyInstalledDarsWithClone environment index damlYaml repositoryUrl commit clonePath
-
-verifyInstalledDarsWithClone :: Environment -> Index -> DamlYaml -> Text -> CommitHash -> FilePath -> IO ()
-verifyInstalledDarsWithClone environment index damlYaml repositoryUrl commit clonePath = do
-  dpmBinary <- requireDpmBinary environment
-  identities <- either (throwIO . IdentityRepositoryUnreadable repositoryUrl commit) pure =<< readIdentityRepositoryKeys clonePath
-  either throwIO pure =<< verifyInstalledDars environment dpmBinary index damlYaml identities
+    dpmBinary <- requireDpmBinary environment
+    either throwIO pure =<< verifyInstalledDars environment dpmBinary index damlYaml
 
 -- | Runs a command, and returns 'ExitSuccess', or for @audit@ the result of
 -- 'auditExitCode'. A failure is an exception that 'catchFailures' catches.
@@ -144,6 +134,7 @@ runCommandLine environment = \case
         dpmBinary <- requireDpmBinary environment
         syncIndex environment registryUrl
         index <- readRegistryIndex environment registryUrl
+        syncIdentityClone environment SkipGittuf (projectIdentityRepositoryUrl projectDirectory (Just index.identityRepositoryUrl))
         writeDamlYaml path
           =<< editDamlYaml
             content
@@ -171,10 +162,9 @@ runCommandLine environment = \case
           <> projectRepositoryUrl
           <> ", but the registry server uses "
           <> index.identityRepositoryUrl
-    (clonePath, commit@(CommitHash commitText)) <- syncIdentityRepository environment gittufCheck projectRepositoryUrl
-    unless (null file.damlYaml.registryDependencies) $
-      verifyInstalledDarsWithClone environment index file.damlYaml projectRepositoryUrl commit clonePath
-    Text.putStrLn ("Identities & audits repository is at commit " <> commitText)
+    syncIdentityClone environment gittufCheck projectRepositoryUrl
+    (_, identityRepository) <- readIdentityRepositoryClone environment projectRepositoryUrl
+    verifyProjectInstalledDars environment (withIdentityRepository identityRepository index) file.damlYaml
     pure ExitSuccess
   Update {allowAuditDowngrade, damlYamlWrite} -> do
     (file, index) <- readProjectAndIndex environment
@@ -201,7 +191,7 @@ runCommandLine environment = \case
   Remove {packagePath, allowAuditDowngrade, damlYamlWrite} -> do
     file <- readProjectDamlYaml environment
     (changed, entryChange) <- maybe (throwIO (NotListed packagePath)) pure (removeEntry packagePath file.damlYaml)
-    index <- readRegistryIndex environment file.damlYaml.registry.url
+    index <- readProjectIndex environment file
     ExitSuccess <$ updateRegistryEntries environment file changed index (Just entryChange) allowAuditDowngrade damlYamlWrite
   -- Build the DAR and the source archive, sign them and the upload metadata,
   -- and upload them to the registry server.
@@ -218,7 +208,7 @@ runCommandLine environment = \case
     for_ damlYaml.buildOptions $ \option ->
       when (any (\name -> option == name || (name <> "=") `Text.isPrefixOf` option) ["--include", "--output", "--upgrades"]) $
         throwIO (InvalidField "build-options" (unsupportedInSourceArchive option))
-    index <- readRegistryIndex environment damlYaml.registry.url
+    index <- readProjectIndex environment file
     signingKey <- either throwIO pure (activeKeyFingerprint index provider)
     for_ (unacceptedCategories index.categories damlYaml.registry.categories) $
       throwIO . InvalidField "registry.categories" . renderUnacceptedCategories
@@ -231,7 +221,7 @@ runCommandLine environment = \case
     void $ withSystemTempDirectory "publish" $ \directory -> do
       let darPath = directory </> "package.dar"
       runDpm dpmBinary projectDirectory ["install", "package"] []
-      verifyProjectInstalledDars environment SkipGittuf index damlYaml
+      verifyProjectInstalledDars environment index damlYaml
       runDpm dpmBinary projectDirectory ["build"] ["--output", darPath]
       darContent <- ByteString.readFile darPath
       uploadPackage damlYaml.registry.url signingKey signingKey $
@@ -259,8 +249,8 @@ runCommandLine environment = \case
           projectIdentityRepositoryUrl projectDirectory
             <$> (either throwIO pure . identityRepositoryOf . snd =<< readDamlYamlDocument (damlYamlPath projectDirectory))
         Nothing -> pure defaultIdentityRepository
-    (clonePath, commit) <- syncIdentityRepository environment options.gittufCheck url
-    repository <- either (throwIO . IdentityRepositoryUnreadable url commit) pure =<< readIdentityRepository clonePath
+    _ <- syncIdentityRepository environment options.gittufCheck url
+    (commit, repository) <- readIdentityRepositoryClone environment url
     outputSupportsColour <- hSupportsANSI stdout
     let auditResult = AuditResult {commit, mainPackage = darFile.darInspection.mainPackage, reports = checkReports repository darFile.darDigest}
     writeStyledLines (renderAuditResult (Style (not environment.noColor && outputSupportsColour)) auditResult)
@@ -276,7 +266,7 @@ runCommandLine environment = \case
     if null file.damlYaml.registryDependencies
       then Text.putStrLn "The project does not have any registry dependencies"
       else do
-        index <- readRegistryIndex environment file.damlYaml.registry.url
+        index <- readProjectIndex environment file
         pinnedDependencies <- either throwIO pure (readPinnedDependencies index file.damlYaml)
         writeLines =<< either throwIO pure (dependencyTree index pinnedDependencies)
     pure ExitSuccess
@@ -287,8 +277,28 @@ readProjectDamlYaml environment = readDamlYaml . damlYamlPath =<< requireProject
 readProjectAndIndex :: Environment -> IO (DamlYamlFile, Index)
 readProjectAndIndex environment = do
   file <- readProjectDamlYaml environment
-  index <- readRegistryIndex environment file.damlYaml.registry.url
+  index <- readProjectIndex environment file
   pure (file, index)
+
+readProjectIndex :: Environment -> DamlYamlFile -> IO Index
+readProjectIndex environment file =
+  readIndexWithIdentityRepository
+    environment
+    file.damlYaml.registry.url
+    (projectIdentityRepositoryUrl (takeDirectory file.path) file.damlYaml.registry.identityRepository)
+
+-- | Reads the cached index of the registry server, and replaces its identities
+-- and audits with the cached clone's.
+readIndexWithIdentityRepository :: Environment -> RegistryUrl -> Text -> IO Index
+readIndexWithIdentityRepository environment registryUrl identityRepositoryUrl = do
+  index <- readRegistryIndex environment registryUrl
+  (_, identityRepository) <- readIdentityRepositoryClone environment identityRepositoryUrl
+  pure (withIdentityRepository identityRepository index)
+
+syncIdentityClone :: Environment -> GittufCheck -> Text -> IO ()
+syncIdentityClone environment gittufCheck url = do
+  (_, CommitHash commitText) <- syncIdentityRepository environment gittufCheck url
+  Text.putStrLn ("Identities & audits repository is at commit " <> commitText)
 
 writeDamlYaml :: FilePath -> Text -> IO ()
 writeDamlYaml path = ByteString.writeFile path . encodeUtf8
@@ -419,7 +429,7 @@ updateRegistryEntries environment file damlYaml index entryChange allowAuditDown
       pure $ do
         runDpm dpmBinary (takeDirectory file.path) ["install", "package"] []
         updatedFile <- readDamlYaml file.path
-        verifyProjectInstalledDars environment SkipGittuf index updatedFile.damlYaml
+        verifyProjectInstalledDars environment index updatedFile.damlYaml
     DryRun -> pure (pure ())
   solution <- either throwIO pure (solve index damlYaml)
   -- add and remove change only registry-dependencies, so the pins of

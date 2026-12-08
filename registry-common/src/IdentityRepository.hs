@@ -14,7 +14,6 @@ module IdentityRepository
   , syncClone
   , gitOutput
   , readIdentityRepository
-  , readIdentityRepositoryKeys
   ) where
 
 import Control.Exception (Exception (..), IOException, handle, throwIO, try)
@@ -272,10 +271,6 @@ readIdentityRepository clonePath = runExceptT $ do
   identities <- readIdentities clone
   audits <- readAudits clone identities
   pure IdentityRepository {identities, audits}
-
--- | 'readIdentityRepository' without the audits.
-readIdentityRepositoryKeys :: FilePath -> IO (Either RepositoryError (Map IdentityName Identity))
-readIdentityRepositoryKeys clonePath = runExceptT $ readIdentities (Clone clonePath)
 
 catchIOException :: (Text -> RepositoryError) -> IO a -> Reading a
 catchIOException toError action =
