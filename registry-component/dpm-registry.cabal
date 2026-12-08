@@ -1,6 +1,6 @@
 cabal-version:      3.14
 name:               dpm-registry
-version:            0.0.1
+version:            0.0.4
 synopsis:           The dpm component of the Daml package registry
 license:            Apache-2.0
 license-file:       LICENSE
