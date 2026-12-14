@@ -10,6 +10,8 @@ module Types.Index
   , Package (..)
   , PackageVersion (..)
   , packageVersionAudited
+  , packageVersionInsecure
+  , packageVersionPrincipalAudit
   , PublishedSource (..)
   , newestFirst
   , RegistryDependencies
@@ -54,9 +56,10 @@ import Control.Exception (Exception (..))
 import Data.Bifunctor (first)
 import SdkCatalog (SdkCatalog)
 import Types.Shared
-import Types.Audit (Audit (..), IdentityRepository (..), RepositoryAudit (..), repositoryAuditPassed)
+import Types.Audit (Assessment (..), Audit (..), AuditId, Decision (..), IdentityRepository (..), RepositoryAudit (..), repositoryAuditPassed)
 import Types.Identity (Identity)
 import Control.Monad (guard)
+import Data.Maybe (isNothing, listToMaybe)
 import Data.Text (Text)
 import Data.Time (UTCTime)
 import GHC.Generics (Generic)
@@ -186,8 +189,29 @@ data PackageVersion = PackageVersion
 packageVersionAudited :: PackageVersion -> Bool
 packageVersionAudited version = any repositoryAuditPassed version.audits
 
+-- | Whether a valid audit of the version failed
+-- For no audits this is false
+packageVersionInsecure :: PackageVersion -> Bool
+packageVersionInsecure version = any repositoryAuditFailed version.audits
+
+-- | If a package is audited, the audit that deemed it
+-- insecure or secure.
+packageVersionPrincipalAudit :: PackageVersion -> Maybe AuditId
+packageVersionPrincipalAudit version =
+  (.report.auditId) <$> listToMaybe (filter repositoryAuditFailed version.audits <> filter repositoryAuditPassed version.audits)
+
+repositoryAuditFailed :: RepositoryAudit -> Bool
+repositoryAuditFailed audit =
+  isNothing audit.revocation && isNothing audit.keyRevocation && audit.report.assessment.decision == Failed
+
 instance ToJSON PackageVersion where
-  toJSON = toJSONWithComputedField "audited" packageVersionAudited
+  toJSON version = case toJSONWithComputedField "audited" packageVersionAudited version of
+    Object fields ->
+      Object
+        ( KeyMap.insert "insecure" (toJSON (packageVersionInsecure version))
+            (KeyMap.insert "principal-audit" (toJSON (packageVersionPrincipalAudit version)) fields)
+        )
+    other -> other
 
 instance FromJSON PackageVersion where
   parseJSON value = do
