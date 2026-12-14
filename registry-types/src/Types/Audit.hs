@@ -44,7 +44,7 @@ import Data.Time (UTCTime)
 import qualified Data.Text as Text
 import GHC.Generics (Generic)
 import Types.Identity (Fingerprint, Identity, KeyRevocation)
-import Types.Shared (AsJsonString (..), DarDigest, IdentityName, JsonString (..), SourceDigest, WithJsonOptions (..), isLowercaseHexadecimal, parseJSONWithComputedField, toJSONWithComputedField)
+import Types.Shared (AsJsonString (..), DarDigest, IdentityName, JsonString (..), SourceDigest, WithJsonOptions (..), WithStrictJsonOptions (..), isLowercaseHexadecimal, parseJSONWithComputedField, toJSONWithComputedField)
 
 -- | The @audit-id@ of a report, a UUID. A revocation names the report that it
 -- revokes by its audit-id.
@@ -83,7 +83,7 @@ renderReportVersion = \case
 -- apply to the dependencies in the closure of the DAR, which are DARs with
 -- their own audit reports.
 --
--- Every field of 'Audit' is required, and 'Types.Shared.jsonOptions' rejects
+-- Every field of 'Audit' is required, and 'Types.Shared.strictJsonOptions' rejects
 -- unknown fields, so a report that does not match the format of its 'version'
 -- does not decode. A field that is added to a version must be required too: a
 -- report without an optional field could also be a report from before the
@@ -105,7 +105,7 @@ data Audit = Audit
   , assessment :: Assessment
   }
   deriving stock (Generic, Eq, Show)
-  deriving (FromJSON, ToJSON) via WithJsonOptions Audit
+  deriving (FromJSON, ToJSON) via WithStrictJsonOptions Audit
 
 -- | A git object ID in lowercase hexadecimal, as git writes it: the @rev@ of a
 -- 'Source'.
@@ -149,7 +149,7 @@ data SourceFields = SourceFields
   , hash :: SourceDigest
   }
   deriving stock (Generic)
-  deriving (FromJSON, ToJSON) via WithJsonOptions SourceFields
+  deriving (FromJSON, ToJSON) via WithStrictJsonOptions SourceFields
 
 instance FromJSON Source where
   parseJSON value = do
@@ -177,7 +177,7 @@ data Assessment = Assessment
   , message :: Text
   }
   deriving stock (Generic, Eq, Show)
-  deriving (FromJSON, ToJSON) via WithJsonOptions Assessment
+  deriving (FromJSON, ToJSON) via WithStrictJsonOptions Assessment
 
 data Decision = Passed | Failed
   deriving stock (Eq, Ord, Show)

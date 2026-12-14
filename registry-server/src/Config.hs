@@ -4,7 +4,7 @@ module Config
   ) where
 
 import Control.Monad (when)
-import Data.Aeson (FromJSON (parseJSON), genericParseJSON)
+import Data.Aeson (FromJSON (parseJSON), Options (rejectUnknownFields), genericParseJSON)
 import Data.Foldable (for_)
 import Data.Set (Set)
 import Data.Text (Text)
@@ -13,7 +13,7 @@ import GHC.Generics (Generic)
 import SdkCatalog (SdkCatalog)
 import Types.Index (OciRegistry)
 import Types.RegistryUrl (RegistryUrl)
-import Types.Shared (Category, IdentityName, jsonOptions, taggedSumOptions)
+import Types.Shared (Category, IdentityName, strictJsonOptions, taggedSumOptions)
 
 data Config = Config
   { ociRegistry :: OciRegistry
@@ -38,7 +38,7 @@ data Config = Config
 
 instance FromJSON Config where
   parseJSON value = do
-    config <- genericParseJSON jsonOptions value
+    config <- genericParseJSON strictJsonOptions value
     for_ config.identitySyncIntervalSeconds $ \seconds ->
       when (seconds <= 0) $
         fail ("identity-sync-interval-seconds must be a positive number of seconds, got " <> show seconds)
@@ -51,4 +51,4 @@ data OciRegistryAuthentication
   deriving stock (Generic, Eq, Show)
 
 instance FromJSON OciRegistryAuthentication where
-  parseJSON = genericParseJSON (taggedSumOptions "method")
+  parseJSON = genericParseJSON (taggedSumOptions "method") {rejectUnknownFields = True}

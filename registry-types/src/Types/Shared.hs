@@ -27,8 +27,10 @@ module Types.Shared
   , SubPackage (..)
   , renderPackageId
   , jsonOptions
+  , strictJsonOptions
   , taggedSumOptions
   , WithJsonOptions (..)
+  , WithStrictJsonOptions (..)
   , toJSONWithComputedField
   , parseJSONWithComputedField
   , PublicKey (..)
@@ -266,13 +268,18 @@ data SubPackage = SubPackage
   deriving stock (Generic, Eq, Show)
   deriving (FromJSON, ToJSON) via WithJsonOptions SubPackage
 
+-- | Ignores unknown fields, so that a reader keeps working when a newer
+-- writer adds fields.
 jsonOptions :: Options
 jsonOptions =
   defaultOptions
     { fieldLabelModifier = camelTo2 '-'
-    , rejectUnknownFields = True
     , omitNothingFields = True
     }
+
+-- | For files that people write, where an unknown field is usually a typo.
+strictJsonOptions :: Options
+strictJsonOptions = jsonOptions {rejectUnknownFields = True}
 
 -- | The options of a sum type whose JSON form is an object with the
 -- constructor's name in the field @tagField@ and the constructor's fields.
@@ -294,6 +301,15 @@ instance (Generic a, GFromJSON Zero (Rep a)) => FromJSON (WithJsonOptions a) whe
 instance (Generic a, GToJSON Zero (Rep a), GToEncoding Zero (Rep a)) => ToJSON (WithJsonOptions a) where
   toJSON (WithJsonOptions value) = genericToJSON jsonOptions value
   toEncoding (WithJsonOptions value) = genericToEncoding jsonOptions value
+
+newtype WithStrictJsonOptions a = WithStrictJsonOptions a
+
+instance (Generic a, GFromJSON Zero (Rep a)) => FromJSON (WithStrictJsonOptions a) where
+  parseJSON = fmap WithStrictJsonOptions . genericParseJSON strictJsonOptions
+
+instance (Generic a, GToJSON Zero (Rep a), GToEncoding Zero (Rep a)) => ToJSON (WithStrictJsonOptions a) where
+  toJSON (WithStrictJsonOptions value) = genericToJSON strictJsonOptions value
+  toEncoding (WithStrictJsonOptions value) = genericToEncoding strictJsonOptions value
 
 -- | The generic JSON form with a Bool field that is computed from the value,
 -- so that a reader of the JSON doesn't have to compute it.

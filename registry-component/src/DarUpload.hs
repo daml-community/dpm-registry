@@ -46,7 +46,7 @@ import Types.Index
   , UnacceptedCategories
   , unacceptedCategories
   )
-import Types.Shared (Category, PackageName, IdentityName, StatedBuildVersions, VersionNumber, WithJsonOptions (..), parseVersionNumber, renderPackageName, renderVersionNumber)
+import Types.Shared (Category, PackageName, IdentityName, StatedBuildVersions, VersionNumber, WithStrictJsonOptions (..), parseVersionNumber, renderPackageName, renderVersionNumber)
 
 -- | The upload metadata that the DAR doesn't contain.
 data DarUploadMetadata = DarUploadMetadata
@@ -57,7 +57,7 @@ data DarUploadMetadata = DarUploadMetadata
   , registryDependencies :: DistinctPaths RegistryEntry
   }
   deriving stock (Eq, Show, Generic)
-  deriving (FromJSON) via WithJsonOptions DarUploadMetadata
+  deriving (FromJSON) via WithStrictJsonOptions DarUploadMetadata
 
 data DarUploadError
   = InvalidMetadataFile {metadataPath :: FilePath, problem :: Text}
