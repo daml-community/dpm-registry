@@ -30,7 +30,7 @@ import Types.RegistryUrl (renderRegistryUrl)
 import Control.Concurrent (MVar, QSem, forkIO, newMVar, newQSem, threadDelay, withMVar)
 import Control.Concurrent.STM (TBQueue, atomically, newTBQueueIO, readTBQueue, writeTBQueue)
 import Data.IORef (IORef, atomicWriteIORef, newIORef, readIORef)
-import Types.Index (DependentVersion (..), DistinctPaths (..), Index(..), Package (..), PackagePath (..), PackageVersion (..), PublishedSource (..), indexClosure, indexEntries, refreshIndex, renderClosureErrors, renderUnacceptedCategories, unacceptedCategories, OciRegistry (..))
+import Types.Index (DependentVersion (..), DistinctPaths (..), Index(..), IndexFormatVersion (..), Package (..), PackagePath (..), PackageVersion (..), PublishedSource (..), indexClosure, indexEntries, refreshIndex, renderClosureErrors, renderUnacceptedCategories, unacceptedCategories, OciRegistry (..))
 import Data.Time (getCurrentTime)
 import Data.UUID (UUID)
 import qualified Data.UUID as UUID
@@ -419,7 +419,8 @@ runServer = do
   currentTime <- getCurrentTime
   let emptyIndex =
         Index
-          { generatedAt = currentTime
+          { formatVersion = IndexFormatVersion1
+          , generatedAt = currentTime
           , ociRegistry = config.ociRegistry
           , sdkCatalog = config.sdkCatalog
           , categories = config.categories

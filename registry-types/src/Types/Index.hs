@@ -5,6 +5,7 @@
 module Types.Index
   ( OciRegistry (..)
   , OciReference
+  , IndexFormatVersion (..)
   , Index (..)
   , Package (..)
   , PackageVersion (..)
@@ -60,6 +61,7 @@ import Data.Text (Text)
 import Data.Time (UTCTime)
 import GHC.Generics (Generic)
 import Data.Aeson
+import qualified Data.Aeson.KeyMap as KeyMap
 import qualified Data.Aeson.Types as Aeson (JSONPathElement (Index))
 import GHC.Records (HasField)
 import Data.Foldable (toList)
@@ -107,8 +109,22 @@ parseScheme text =
 -- @<repository>:<tag>\@<manifest digest>@.
 type OciReference = Text
 
+-- | Readers ignore unknown fields, so adding an optional field keeps the
+-- version. Any change that existing readers can't parse or would misread
+-- needs a new one.
+data IndexFormatVersion = IndexFormatVersion1
+  deriving stock (Eq, Show)
+  deriving (FromJSON, ToJSON) via AsJsonString IndexFormatVersion
+
+instance JsonString IndexFormatVersion where
+  renderJsonString IndexFormatVersion1 = "1"
+  parseJsonString = \case
+    "1" -> Right IndexFormatVersion1
+    other -> Left ("unsupported index format version " <> other <> ": the supported version is 1")
+
 data Index = Index
-  { generatedAt :: UTCTime
+  { formatVersion :: IndexFormatVersion
+  , generatedAt :: UTCTime
   , ociRegistry :: OciRegistry
   , sdkCatalog :: SdkCatalog
   , categories :: Set Category
@@ -122,7 +138,15 @@ data Index = Index
   , packages :: [Package]
   }
   deriving stock (Generic, Eq, Show)
-  deriving (FromJSON, ToJSON) via WithJsonOptions Index
+  deriving (ToJSON) via WithJsonOptions Index
+
+instance FromJSON Index where
+  parseJSON = withObject "Index" $ \fields -> do
+    -- An index from before the format version has version 1. Check the
+    -- version first, so that an index of another format fails on the version
+    -- and not on the first field that differs.
+    formatVersion :: IndexFormatVersion <- fields .:? "format-version" .!= IndexFormatVersion1
+    genericParseJSON jsonOptions (Object (KeyMap.insert "format-version" (toJSON formatVersion) fields))
 
 data Package = Package
   { path :: PackagePath

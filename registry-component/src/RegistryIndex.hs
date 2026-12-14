@@ -88,6 +88,7 @@ instance Exception ServerError where
           case fromException exception of
             Just httpException -> displayHttpException registryUrl methodAndUrl httpException
             Nothing -> methodAndUrl <> ": " <> Text.pack (displayException exception)
+        DecodeFailure decodeError _ -> methodAndUrl <> ": " <> decodeError
         other -> methodAndUrl <> ": " <> Text.pack (show other)
 
 -- HttpException doesn't define displayException, and its show contains the
