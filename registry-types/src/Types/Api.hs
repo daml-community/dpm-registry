@@ -36,6 +36,8 @@ import Types.Index (DistinctPaths, Index, RegistryDependencies, RegistryDependen
 data UploadMetadataFields = UploadMetadataFields
   { provider :: IdentityName
   , description :: Text
+  , sourceRepository :: Maybe Text
+  , homepage :: Maybe Text
   , categories :: Set Category
   , registryDependencies :: RegistryDependencies
   , statedBuildVersions :: StatedBuildVersions
@@ -47,6 +49,8 @@ data UploadMetadataFields = UploadMetadataFields
 data UploadMetadata = UploadMetadata
   { provider :: IdentityName
   , description :: Text
+  , sourceRepository :: Maybe Text
+  , homepage :: Maybe Text
   , categories :: Set Category
   , registryDependencies :: DistinctPaths RegistryDependency
   , darDigest :: DarDigest

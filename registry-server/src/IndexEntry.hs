@@ -53,6 +53,8 @@ packageVersionFromUpload
       , version
       , mainPackageId = dar.mainPackageId
       , description = uploadMetadata.description
+      , sourceRepository = uploadMetadata.sourceRepository
+      , homepage = uploadMetadata.homepage
       , categories = uploadMetadata.categories
       , manifestSdkVersion
       , statedBuildVersions = uploadMetadata.statedBuildVersions

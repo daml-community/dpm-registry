@@ -164,6 +164,8 @@ editDamlYaml content edit = do
               , "identity-repository" .= identityRepository
               , "author" .= author
               , "description" .= description
+              , "source-repository" .= Null
+              , "homepage" .= Null
               , "categories" .= emptyArray
               , "artifact-location" .= locationName
               ]
@@ -246,11 +248,14 @@ editDamlYaml content edit = do
       [MarkedEvent {yamlEvent = EventMappingEnd}, MarkedEvent {yamlEvent = EventDocumentEnd}, MarkedEvent {yamlEvent = EventStreamEnd}] -> Right []
       _ -> Left (CannotEdit "the file has more than one document, or a key that is not a string")
 
+-- | Renders a null value as a key without a value, so that a key that
+-- @init@ writes for the user to fill in is left blank.
 renderMappingEntry :: Text -> Value -> [Text]
 renderMappingEntry key value =
-  Text.lines (decodeUtf8Lenient (Pretty.encodePretty config (object [Key.fromText key .= value])))
+  map withoutNull (Text.lines (decodeUtf8Lenient (Pretty.encodePretty config (object [Key.fromText key .= value]))))
   where
+    withoutNull line = maybe line (<> ":") (Text.stripSuffix ": null" line)
     config =
       Pretty.setConfCompare
-        (comparing (`elemIndex` ["url", "identity-repository", "author", "description", "categories", "artifact-location", "insecure"]))
+        (comparing (`elemIndex` ["url", "identity-repository", "author", "description", "source-repository", "homepage", "categories", "artifact-location", "insecure"]))
         Pretty.defConfig

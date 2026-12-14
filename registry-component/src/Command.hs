@@ -229,6 +229,8 @@ runCommandLine environment = \case
           UploadMetadataFields
             { provider
             , description
+            , sourceRepository = damlYaml.registry.sourceRepository
+            , homepage = damlYaml.registry.homepage
             , categories = damlYaml.registry.categories
             , registryDependencies
             , statedBuildVersions = StatedBuildVersions {sdkVersion, damlcVersion = damlYaml.damlcVersion}
@@ -335,6 +337,8 @@ uploadMetadataForPayload metadataFields darContent payload =
   UploadMetadata
     { provider = metadataFields.provider
     , description = metadataFields.description
+    , sourceRepository = metadataFields.sourceRepository
+    , homepage = metadataFields.homepage
     , categories = metadataFields.categories
     , registryDependencies = DistinctPaths metadataFields.registryDependencies
     , darDigest = DarDigest (sha256Of darContent)

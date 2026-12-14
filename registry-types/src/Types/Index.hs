@@ -162,6 +162,8 @@ data PackageVersion = PackageVersion
   , version :: VersionNumber
   , mainPackageId :: PackageId
   , description :: Text
+  , sourceRepository :: Maybe Text
+  , homepage :: Maybe Text
   , categories :: Set Category
   , manifestSdkVersion :: SdkVersion
   , statedBuildVersions :: StatedBuildVersions

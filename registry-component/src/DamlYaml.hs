@@ -171,6 +171,8 @@ data Registry = Registry
   , identityRepository :: Maybe Text
   , author :: Maybe IdentityName
   , description :: Maybe Text
+  , sourceRepository :: Maybe Text
+  , homepage :: Maybe Text
   , categories :: Set Category
   , artifactLocation :: Maybe ArtifactLocation
     -- ^ The artifact-locations entry of the registry's OCI registry.
@@ -324,10 +326,12 @@ parseDamlYaml document = do
         identityRepository <- explicitParseFieldMaybe parseIdentityRepository registryFields "identity-repository"
         author <- registryFields .:? "author"
         description <- registryFields .:? "description"
+        sourceRepository <- registryFields .:? "source-repository"
+        homepage <- registryFields .:? "homepage"
         categories <- registryFields .:? "categories" .!= Set.empty
         artifactLocation <- registryFields .:? "artifact-location"
         auditPolicy <- registryFields .:? "audit-policy" .!= PreferAudits
-        pure Registry {url, identityRepository, author, description, categories, artifactLocation, auditPolicy})) fields "registry"
+        pure Registry {url, identityRepository, author, description, sourceRepository, homepage, categories, artifactLocation, auditPolicy})) fields "registry"
       name <- fields .: "name"
       version <- fields .: "version"
       source <- fields .: "source"

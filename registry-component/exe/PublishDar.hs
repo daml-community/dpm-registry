@@ -71,7 +71,8 @@ main = do
         ( fullDesc
             <> progDesc "Upload a DAR to the registry"
             <> footer
-              "METADATA has the fields provider, description, categories, registry-dependencies and, optionally, audit-policy. \
+              "METADATA has the fields provider, description, categories, registry-dependencies and, optionally, \
+              \source-repository, homepage and audit-policy. \
               \A registry dependency is a package path and a constraint, as in daml.yaml, for example \"acme/lib ^2.0.0\". \
               \Its version is the version in the DAR. \
               \audit-policy is audited, prefer-audited or ignore-audits."

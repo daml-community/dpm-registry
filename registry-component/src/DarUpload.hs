@@ -52,6 +52,8 @@ import Types.Shared (Category, PackageName, IdentityName, StatedBuildVersions, V
 data DarUploadMetadata = DarUploadMetadata
   { provider :: IdentityName
   , description :: Text
+  , sourceRepository :: Maybe Text
+  , homepage :: Maybe Text
   , categories :: Set Category
   , auditPolicy :: Maybe AuditPolicy
   , registryDependencies :: DistinctPaths RegistryEntry
@@ -140,6 +142,8 @@ uploadMetadataForDar metadata statedBuildVersions index darFile = do
     UploadMetadataFields
       { provider = metadata.provider
       , description = metadata.description
+      , sourceRepository = metadata.sourceRepository
+      , homepage = metadata.homepage
       , categories = metadata.categories
       , registryDependencies
       , statedBuildVersions
