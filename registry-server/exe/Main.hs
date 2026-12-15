@@ -43,12 +43,12 @@ import DAR.Inspect (DarInspection (..), DarPackage (..), InspectError (..), insp
 import DAR.LfVersion (dalfLfVersion)
 import qualified DAR.Manifest as Manifest
 import ExternalProcess (OutputMode (..), ProcessError (..), runProgram)
-import IdentityRepository (GittufCheck (..), canonicalRepositoryUrl, readIdentityRepository, renderRepositoryError, syncClone)
+import IdentityRepository (GittufCheck (..), RepositoryWithFailures (..), canonicalRepositoryUrl, readIdentityRepository, renderRepositoryError, syncClone)
 import System.Process.Typed (proc)
 import DAR.Artifact (DarArtifact (..), DarArtifactContents (..), SignedFile (..), darArtifact, darRepositoryName)
 import qualified Codec.Archive.Zip as Zip
 import Data.Bifunctor (first)
-import Data.Foldable (toList)
+import Data.Foldable (for_, toList)
 import Data.List.NonEmpty (nonEmpty)
 import System.Exit (ExitCode (..), exitWith)
 import Data.Int (Int64)
@@ -61,14 +61,14 @@ import Types.Audit (IdentityRepository (..), RepositoryAudit)
 import Types.Identity (Identity)
 import Types.Shared (ArmoredSignature (..), CommitHash, DarDigest (..), IdentityName, SourceDigest (..), parseVersionNumber, renderIdentityName, renderPackageName, renderSha256, renderVersionNumber)
 import Data.List (find, sortOn)
-import Control.Monad (forM_, forever, unless, void, when)
+import Control.Monad (filterM, forM_, forever, unless, void, when)
 import Control.Exception (Exception (..), catch, displayException, finally, mask_, onException, throwIO, try)
 import UnliftIO.Exception (catchAny, handleAny)
 import Control.Monad.Except (throwError)
 import Control.Monad.IO.Class (liftIO)
 import Control.Monad.Trans.Except (ExceptT (..), except, runExceptT, throwE, withExceptT)
 import Files (readFileIfExists)
-import UnliftIO.Directory (createDirectoryIfMissing, listDirectory)
+import UnliftIO.Directory (createDirectoryIfMissing, doesDirectoryExist, listDirectory)
 import UnliftIO.IO.File (writeBinaryFileDurableAtomic)
 import DarPackages (PermittedDarPackages (..), renderDarPackageErrors, validateDarPackages)
 import IndexEntry (InspectedDar (..), UploadedPackage (..), packageVersionFromUpload)
@@ -270,20 +270,26 @@ instance Exception IdentitySyncError where
 
 -- | Fetches the identity repository into its clone, checks it against its
 -- gittuf policy and reads it, and checks that every publisher of the config
--- has an identity. Throws an 'IdentitySyncError' for a repository that the
--- server can't use.
+-- has an identity directory. Logs the identities and reports that the read
+-- skipped. Throws an 'IdentitySyncError' for a repository that the server
+-- can't use.
 syncIdentityRepository :: Config.Config -> IO (CommitHash, IdentityRepository)
 syncIdentityRepository config = do
   identityRepositoryHead <- syncClone VerifyGittuf identityRepositoryPath config.identityRepositoryFetchUrl
   -- The plugin reads the repository with the same function, so the server
   -- and the plugin accept the same repositories.
-  identityRepository <-
+  RepositoryWithFailures {repository = identityRepository, failures} <-
     readIdentityRepository identityRepositoryPath >>=
       either (throwIO . IdentitySyncError . ("cannot read the identities & audits repository: " <>) . renderRepositoryError) pure
-  let missingPublishers = Set.difference config.publishers (Map.keysSet identityRepository.identities)
-  unless (Set.null missingPublishers) . throwIO . IdentitySyncError $
+  for_ failures $ \failure ->
+    Text.hPutStrLn stderr ("skipped in the identities & audits repository: " <> renderRepositoryError failure)
+  missingPublishers <-
+    filterM
+      (\publisher -> not <$> doesDirectoryExist (identityRepositoryPath </> "identities" </> Text.unpack (renderIdentityName publisher)))
+      (Set.toList config.publishers)
+  unless (null missingPublishers) . throwIO . IdentitySyncError $
     "the identities & audits repository does not have an identity for these publishers of the config: "
-      <> Text.intercalate ", " (map renderIdentityName (Set.toList missingPublishers))
+      <> Text.intercalate ", " (map renderIdentityName missingPublishers)
   pure (identityRepositoryHead, identityRepository)
 
 refreshIndexState :: Config.Config -> (CommitHash, IdentityRepository) -> IndexState -> IO IndexState

@@ -10,14 +10,17 @@ module IdentityClone
 
 import Control.Exception (Exception (..), finally, handle, throwIO)
 import Control.Monad (unless, void, when)
+import Data.Foldable (for_)
 import Data.Text (Text)
 import qualified Data.Text as Text
+import qualified Data.Text.IO as Text
 import Environment (Environment, cacheDirectory, hashedName)
 import ExternalProcess (OutputMode (..), ProcessError, runProgram)
-import IdentityRepository (GittufCheck (..), RepositoryError, SyncError, canonicalRepositoryUrl, gitOutput, isRemoteRepositoryUrl, readIdentityRepository, renderRepositoryError, syncClone)
+import IdentityRepository (GittufCheck (..), RepositoryError, RepositoryWithFailures (..), SyncError, canonicalRepositoryUrl, gitOutput, isRemoteRepositoryUrl, readIdentityRepository, renderRepositoryError, syncClone)
 import System.Directory (doesDirectoryExist)
 import System.Exit (ExitCode (..))
 import System.FilePath (isAbsolute, (</>))
+import System.IO (stderr)
 import System.IO.Temp (withSystemTempDirectory)
 import System.Process.Typed (proc, setWorkingDir)
 import Types.Audit (IdentityRepository)
@@ -91,7 +94,7 @@ readIdentityRepositoryClone environment configuredUrl = do
   unless cloneExists (throwIO (CloneMissing url))
   -- A first sync that failed leaves a repository without a commit.
   commit <- handle (\(_ :: ProcessError) -> throwIO (CloneMissing url)) (CommitHash <$> gitOutput clonePath ["rev-parse", "HEAD"])
-  repository <- either (throwIO . CloneUnreadable url commit) pure =<< readIdentityRepository clonePath
+  repository <- repositoryAfterWarnings url =<< either (throwIO . CloneUnreadable url commit) pure =<< readIdentityRepository clonePath
   pure (commit, repository)
 
 -- | Reads the identities & audits repository at a revision of the clone that
@@ -122,4 +125,12 @@ readIdentityRepositoryRevision environment gittufCheck configuredUrl revision = 
     void (git ["worktree", "prune"])
     void (git ["worktree", "add", "--quiet", "--detach", worktree, Text.unpack commitText])
     repository <- readIdentityRepository worktree `finally` git ["worktree", "remove", "--force", worktree]
-    either (throwIO . CloneUnreadable url commit) (pure . (commit,)) repository
+    (commit,) <$> (repositoryAfterWarnings url =<< either (throwIO . CloneUnreadable url commit) pure repository)
+
+-- | Prints the identities and reports that the read skipped, and returns the
+-- repository.
+repositoryAfterWarnings :: Text -> RepositoryWithFailures -> IO IdentityRepository
+repositoryAfterWarnings url RepositoryWithFailures {repository, failures} = do
+  for_ failures $ \failure ->
+    Text.hPutStrLn stderr ("Warning: skipped in the identities & audits repository " <> url <> ": " <> renderRepositoryError failure)
+  pure repository

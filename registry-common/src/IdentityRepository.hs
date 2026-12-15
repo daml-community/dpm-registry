@@ -1,11 +1,7 @@
--- | Updating and reading a clone of the identity repository: the identities
--- that sign audit reports, and the audit reports. 'Types.Identity' and
--- 'Types.Audit' describe the layout.
---
--- 'readIdentityRepository' returns an error for the whole repository when a
--- file does not match the layout.
+-- | Updating and reading a clone of the identity repository.
 module IdentityRepository
   ( RepositoryError (..)
+  , RepositoryWithFailures (..)
   , renderRepositoryError
   , GittufCheck (..)
   , SyncError (..)
@@ -45,7 +41,6 @@ import Types.Audit
 import Types.Identity
 import Types.Shared (ArmoredSignature (..), CommitHash (..), DarDigest, IdentityName, parseIdentityName, parsePublicKey, renderIdentityName)
 
--- | The paths are paths in the repository, with @/@ as the separator.
 data RepositoryError
   = NotADirectory {path :: FilePath}
   | UnexpectedDirectory {path :: FilePath}
@@ -62,7 +57,6 @@ data RepositoryError
   | UnknownAuditor {path :: FilePath, auditor :: IdentityName}
   | UnknownAuditorKey {path :: FilePath, auditor :: IdentityName, keyFingerprint :: Fingerprint}
   | SignatureRejected {path :: FilePath, signatureError :: SignatureError}
-    -- ^ The path is the path of the signature.
   | RevocationNotCommitted {path :: FilePath}
   | AuditIdMismatch
       { revocationPath :: FilePath
@@ -70,8 +64,6 @@ data RepositoryError
       , reportPath :: FilePath
       , reportAuditId :: AuditId
       }
-    -- ^ An audit revocation with its @audit-id@, and the report with the same
-    -- file name stem with its @audit-id@.
   | UnexpectedFile {path :: FilePath}
   | CommandFailed {processError :: ProcessError}
     -- ^ git or gpg failed.
@@ -116,9 +108,6 @@ renderRepositoryError = \case
 auditsRoot :: FilePath
 auditsRoot = "audits/dars"
 
--- | A clone of the identity repository on disk. The functions that take a
--- 'Clone' take paths in the repository and not on disk, so that an error
--- always names a file by its path in the repository.
 newtype Clone = Clone FilePath
 
 type Reading = ExceptT RepositoryError IO
@@ -133,9 +122,7 @@ data GittufCheck = VerifyGittuf | SkipGittuf
 
 data SyncError
   = GitFailed ProcessError
-  | GittufRefRewritten FilePath Text
-    -- ^ The clone path, and the clone's gittuf ref that the remote rewrote or
-    -- deleted.
+  | GittufRefRewritten { clonePath :: FilePath, cloneGittufRef :: Text }
   | GittufNotFound ProcessError
   | GittufRejected ProcessError
     -- ^ gittuf verify-ref failed.
@@ -265,12 +252,25 @@ gitOutput directory arguments = do
   (_, output, _) <- runProgram "git" ("git " <> Text.pack (unwords arguments)) "update the identities & audits repository" CaptureOutput (== ExitSuccess) (setWorkingDir directory (proc "git" arguments))
   pure (Text.strip (decodeUtf8Lenient output))
 
-readIdentityRepository :: FilePath -> IO (Either RepositoryError IdentityRepository)
+-- | The identities and reports that were read, and the errors of those that
+-- were skipped.
+data RepositoryWithFailures = RepositoryWithFailures
+  { repository :: IdentityRepository
+  , failures :: [RepositoryError]
+  }
+
+readIdentityRepository :: FilePath -> IO (Either RepositoryError RepositoryWithFailures)
 readIdentityRepository clonePath = runExceptT $ do
   let clone = Clone clonePath
-  identities <- readIdentities clone
-  audits <- readAudits clone identities
-  pure IdentityRepository {identities, audits}
+  (identities, identityFailures) <- readIdentities clone
+  (audits, auditFailures) <- readAudits clone identities
+  pure RepositoryWithFailures {repository = IdentityRepository {identities, audits}, failures = identityFailures <> auditFailures}
+
+tryUnlessCommandFailed :: Reading a -> Reading (Either RepositoryError a)
+tryUnlessCommandFailed reading =
+  liftIO (runExceptT reading) >>= \case
+    Left failure@CommandFailed {} -> throwE failure
+    result -> pure result
 
 catchIOException :: (Text -> RepositoryError) -> IO a -> Reading a
 catchIOException toError action =
@@ -302,10 +302,12 @@ requireDirectory clone path = do
 git :: Clone -> [String] -> Reading Text
 git (Clone clonePath) arguments = catchCommandFailure (gitOutput clonePath arguments)
 
-readIdentities :: Clone -> Reading (Map IdentityName Identity)
+-- | Skips an identity when any file of its directory is bad. (We couldn't skip
+-- just the bad files, think e.g. about a malformed revoke.json.)
+readIdentities :: Clone -> Reading (Map IdentityName Identity, [RepositoryError])
 readIdentities clone = do
   names <- listRepositoryDirectory clone "identities"
-  fmap Map.fromList . for names $ \name -> do
+  results <- for names $ \name -> tryUnlessCommandFailed $ do
     let directory = "identities/" <> name
     requireDirectory clone directory
     provider <- except (first (InvalidDirectoryName directory) (parseIdentityName (Text.pack name)))
@@ -314,6 +316,8 @@ readIdentities clone = do
     keys <- for keyNames $ \keyName -> readIdentityKey clone (directory <> "/" <> keyName) keyName
     identity <- except (identityWithKeys directory provider meta keys)
     pure (provider, identity)
+  let (failures, identities) = partitionEithers results
+  pure (Map.fromList identities, failures)
 
 identityWithKeys :: FilePath -> IdentityName -> IdentityMeta -> [(IdentityKey, Maybe KeyRevocation)] -> Either RepositoryError Identity
 identityWithKeys directory provider meta keys =
@@ -346,12 +350,12 @@ readIdentityKey clone directory name = do
 -- | Reads the reports of every subdirectory of audits/dars/, by the digest of
 -- the DAR that they are about. A repository without audits/dars/ does not have
 -- reports yet.
-readAudits :: Clone -> Map IdentityName Identity -> Reading (Map DarDigest [RepositoryAudit])
+readAudits :: Clone -> Map IdentityName Identity -> Reading (Map DarDigest [RepositoryAudit], [RepositoryError])
 readAudits clone identities = do
   hasAudits <- isRepositoryDirectory clone auditsRoot
   directoryNames <- if hasAudits then listRepositoryDirectory clone auditsRoot else pure []
-  audits <- concat <$> for directoryNames (readDarAudits clone identities . ((auditsRoot <> "/") <>))
-  pure (Map.fromListWith (flip (<>)) [(audit.report.darHash, [audit]) | audit <- audits])
+  (failures, audits) <- partitionEithers . concat <$> for directoryNames (readDarAudits clone identities . ((auditsRoot <> "/") <>))
+  pure (Map.fromListWith (flip (<>)) [(audit.report.darHash, [audit]) | audit <- audits], failures)
 
 -- | The files of a report: the report @<stem>.json@ and its signature, and the
 -- audit revocation @<stem>.revoke.json@ and its signature.
@@ -385,15 +389,20 @@ reportFilesOf fileNames =
       [report.stem <> ".json", report.stem <> ".json.sig"]
         <> maybe [] (const [report.stem <> ".revoke.json", report.stem <> ".revoke.json.sig"]) report.hasRevocation
 
-readDarAudits :: Clone -> Map IdentityName Identity -> FilePath -> Reading [RepositoryAudit]
+-- | Skips every report of the directory when its layout is bad, because an
+-- unexpected file can be a misnamed revocation of one of them.
+readDarAudits :: Clone -> Map IdentityName Identity -> FilePath -> Reading [Either RepositoryError RepositoryAudit]
 readDarAudits clone identities directory = do
-  requireDirectory clone directory
-  fileNames <- listRepositoryDirectory clone directory
-  for_ fileNames $ \fileName -> do
-    isDirectory <- isRepositoryDirectory clone (directory <> "/" <> fileName)
-    when isDirectory (throwE (UnexpectedDirectory (directory <> "/" <> fileName)))
-  reports <- except (first (UnexpectedFile . ((directory <> "/") <>)) (reportFilesOf fileNames))
-  for reports (readAudit clone identities directory)
+  directoryReports <- tryUnlessCommandFailed $ do
+    requireDirectory clone directory
+    fileNames <- listRepositoryDirectory clone directory
+    for_ fileNames $ \fileName -> do
+      isDirectory <- isRepositoryDirectory clone (directory <> "/" <> fileName)
+      when isDirectory (throwE (UnexpectedDirectory (directory <> "/" <> fileName)))
+    except (first (UnexpectedFile . ((directory <> "/") <>)) (reportFilesOf fileNames))
+  case directoryReports of
+    Left failure -> pure [Left failure]
+    Right reports -> for reports (tryUnlessCommandFailed . readAudit clone identities directory)
 
 readSigned :: Clone -> FilePath -> Bool -> Reading (ByteString, ByteString)
 readSigned clone path hasSignature = do
