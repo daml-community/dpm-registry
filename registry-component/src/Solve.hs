@@ -69,10 +69,13 @@ data ForbiddenReason
   | -- | A version of the entry's own package in the closure that does not
     -- have an audit that passed.
     ClosureNotAudited PackagePath VersionNumber
+  | -- | The version, or a version in its closure, has a failed audit.
+    ContainsFailedAudit PackagePath VersionNumber
   deriving stock (Eq, Ord)
 
-renderForbiddenReason :: PackagePath -> ForbiddenReason -> Text
-renderForbiddenReason entryPath = \case
+-- | The text after the entry's version, for example "is unaudited, ...".
+renderForbiddenReason :: (PackagePath, VersionNumber) -> ForbiddenReason -> Text
+renderForbiddenReason (entryPath, entryVersion) = \case
   ClosureOutsideConstraint path version constraint ->
     "contains "
       <> renderPackageVersion path version
@@ -86,6 +89,11 @@ renderForbiddenReason entryPath = \case
       <> renderPackageVersion path version
       <> " (unaudited), "
       <> renderAuditRequirement path
+  ContainsFailedAudit path version
+    | (path, version) == (entryPath, entryVersion) -> "has a failed audit" <> allowFailedAuditsHint
+    | otherwise -> "contains " <> renderPackageVersion path version <> " (failed audit)" <> allowFailedAuditsHint
+  where
+    allowFailedAuditsHint = ", run the command again with `--allow-failed-audits` to use it"
 
 renderAuditRequirement :: PackagePath -> Text
 renderAuditRequirement path = "but the project allows only audited versions of " <> renderPackagePath path
@@ -312,7 +320,7 @@ solveEntries requestedEntries
     describeMissingAudits requiring containingPath containing =
       [ renderPackageVersion containingPath containing.indexVersion.version
           <> " "
-          <> renderForbiddenReason requiring.path (ClosureNotAudited requiring.path unauditedVersion)
+          <> renderForbiddenReason (containingPath, containing.indexVersion.version) (ClosureNotAudited requiring.path unauditedVersion)
       | unauditedVersion <- missingAudits requiring containing
       ]
 
@@ -409,7 +417,7 @@ solveEntries requestedEntries
             <> ")"
 
     describeReason path entryVersion reason =
-      renderPackageVersion path entryVersion.indexVersion.version <> " " <> renderForbiddenReason path reason
+      renderPackageVersion path entryVersion.indexVersion.version <> " " <> renderForbiddenReason (path, entryVersion.indexVersion.version) reason
 
 -- | The containing version's closure has a version that doesn't match a bound
 -- in the declaring version's closure. Each closure includes the version itself.

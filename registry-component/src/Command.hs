@@ -164,12 +164,14 @@ runCommandLine environment = \case
           <> index.identityRepositoryUrl
     syncIdentityClone environment gittufCheck projectRepositoryUrl
     (_, identityRepository) <- readIdentityRepositoryClone environment projectRepositoryUrl
-    verifyProjectInstalledDars environment (withIdentityRepository identityRepository index) file.damlYaml
+    let projectIndex = withIdentityRepository identityRepository index
+    verifyProjectInstalledDars environment projectIndex file.damlYaml
+    mapM_ (Text.hPutStrLn stderr) =<< either throwIO pure (failedAuditPinWarnings projectIndex file.damlYaml)
     pure ExitSuccess
-  Update {allowAuditDowngrade, damlYamlWrite} -> do
+  Update {allowAuditDowngrade, allowFailedAudits, damlYamlWrite} -> do
     (file, index) <- readProjectAndIndex environment
-    ExitSuccess <$ updateRegistryEntries environment file file.damlYaml index Nothing allowAuditDowngrade damlYamlWrite
-  Add {packagePath, constraintWords, auditPolicy, allowAuditDowngrade, damlYamlWrite} -> do
+    ExitSuccess <$ updateRegistryEntries environment file file.damlYaml index Nothing allowAuditDowngrade allowFailedAudits damlYamlWrite
+  Add {packagePath, constraintWords, auditPolicy, allowAuditDowngrade, allowFailedAudits, damlYamlWrite} -> do
     requestedConstraint <- case constraintWords of
       [] -> pure Nothing
       _ -> do
@@ -183,16 +185,16 @@ runCommandLine environment = \case
       Nothing
         | not isListed -> do
             let (withAnyVersion, _) = addEntry packagePath (Just anyVersion) auditPolicy file.damlYaml
-            solution <- either throwIO pure (solve index withAnyVersion)
+            solution <- either throwIO pure (solve index withAnyVersion allowFailedAudits)
             pure (caretConstraint . (.version) <$> Map.lookup packagePath solution.selectedVersions)
       _ -> pure requestedConstraint
     let (changed, entryChange) = addEntry packagePath constraint auditPolicy file.damlYaml
-    ExitSuccess <$ updateRegistryEntries environment file changed index (Just entryChange) allowAuditDowngrade damlYamlWrite
-  Remove {packagePath, allowAuditDowngrade, damlYamlWrite} -> do
+    ExitSuccess <$ updateRegistryEntries environment file changed index (Just entryChange) allowAuditDowngrade allowFailedAudits damlYamlWrite
+  Remove {packagePath, allowAuditDowngrade, allowFailedAudits, damlYamlWrite} -> do
     file <- readProjectDamlYaml environment
     (changed, entryChange) <- maybe (throwIO (NotListed packagePath)) pure (removeEntry packagePath file.damlYaml)
     index <- readProjectIndex environment file
-    ExitSuccess <$ updateRegistryEntries environment file changed index (Just entryChange) allowAuditDowngrade damlYamlWrite
+    ExitSuccess <$ updateRegistryEntries environment file changed index (Just entryChange) allowAuditDowngrade allowFailedAudits damlYamlWrite
   -- Build the DAR and the source archive, sign them and the upload metadata,
   -- and upload them to the registry server.
   Publish {sdkVersion} -> do
@@ -425,8 +427,8 @@ detachedSignature (Fingerprint keyFingerprint) content = do
 -- | Solves the registry dependencies and writes their pins, and with an entry
 -- change also registry-dependencies. daml.yaml is written only after the
 -- solve succeeds.
-updateRegistryEntries :: Environment -> DamlYamlFile -> DamlYaml -> Index -> Maybe RegistryEntryChange -> Bool -> DamlYamlWrite -> IO ()
-updateRegistryEntries environment file damlYaml index entryChange allowAuditDowngrade damlYamlWrite = do
+updateRegistryEntries :: Environment -> DamlYamlFile -> DamlYaml -> Index -> Maybe RegistryEntryChange -> Bool -> Bool -> DamlYamlWrite -> IO ()
+updateRegistryEntries environment file damlYaml index entryChange allowAuditDowngrade allowFailedAudits damlYamlWrite = do
   -- Find dpm before daml.yaml is written.
   installNewDars <- case damlYamlWrite of
     WriteAndInstall -> do
@@ -436,7 +438,7 @@ updateRegistryEntries environment file damlYaml index entryChange allowAuditDown
         updatedFile <- readDamlYaml file.path
         verifyProjectInstalledDars environment index updatedFile.damlYaml
     DryRun -> pure (pure ())
-  solution <- either throwIO pure (solve index damlYaml)
+  solution <- either throwIO pure (solve index damlYaml allowFailedAudits)
   -- add and remove change only registry-dependencies, so the pins of
   -- damlYaml are still the versions that the project uses.
   auditPreferenceLines <- either throwIO pure (auditPreferenceNotices index damlYaml solution allowAuditDowngrade)
@@ -451,7 +453,7 @@ updateRegistryEntries environment file damlYaml index entryChange allowAuditDown
         <> map renderPinChange otherPinChanges
     )
   mapM_ (Text.hPutStrLn stderr) auditPreferenceLines
-  writeLines (auditHints index damlYaml solution)
+  writeLines (auditHints index damlYaml allowFailedAudits solution)
   if newContent == file.content
     then Text.putStrLn "Registry dependencies are up to date"
     else case damlYamlWrite of

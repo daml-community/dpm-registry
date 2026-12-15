@@ -26,6 +26,7 @@ import System.Console.ANSI (Color (..), ColorIntensity (..), ConsoleIntensity (.
 import System.Exit (ExitCode (..))
 import Types.Audit
 import Types.Identity (KeyRevocation (..), renderRevocationReason, revokesEveryAudit)
+import Types.Index (AuditState (..))
 import Types.Shared (CommitHash (..), DarDigest, renderIdentityName, renderPackageName)
 
 -- | Whether a report applies to the DAR. A report that is valid can still have
@@ -67,8 +68,11 @@ reportStatus audit = case (audit.revocation, audit.keyRevocation) of
 renderAuditDate :: UTCTime -> Text
 renderAuditDate = Text.pack . formatTime defaultTimeLocale "%Y-%m-%d"
 
-renderAuditState :: Bool -> Text
-renderAuditState audited = if audited then "audited" else "unaudited"
+renderAuditState :: AuditState -> Text
+renderAuditState = \case
+  FailedAudit -> "failed audit"
+  Audited -> "audited"
+  Unaudited -> "unaudited"
 
 data AuditResult = AuditResult
   { commit :: CommitHash
@@ -81,12 +85,12 @@ data AuditResult = AuditResult
 checkReports :: IdentityRepository -> DarDigest -> [RepositoryAudit]
 checkReports repository darDigest = Map.findWithDefault [] darDigest repository.audits
 
--- | The exit code of @audit@: 0 when the DAR has a valid report that passed, 2
--- when it does not have reports, and 4 when none of its reports is a valid
--- report that passed. 1 is for a failure of the command.
+-- | The exit code of @audit@: 0 when the DAR has a valid report that passed
+-- and none that failed, 2 when it does not have reports, and 4 otherwise. 1 is
+-- for a failure of the command.
 auditExitCode :: AuditResult -> ExitCode
 auditExitCode auditResult
-  | any repositoryAuditPassed auditResult.reports = ExitSuccess
+  | any repositoryAuditPassed auditResult.reports && not (any repositoryAuditFailed auditResult.reports) = ExitSuccess
   | null auditResult.reports = ExitFailure 2
   | otherwise = ExitFailure 4
 

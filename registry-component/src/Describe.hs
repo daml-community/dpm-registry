@@ -71,7 +71,7 @@ describePackage index path requestedVersion = do
             [] -> renderedPath <> " does not have any versions"
         )
           : alignPlainColumns
-            [ [renderVersionNumber version.version, "LF " <> renderLfVersion version.lfVersion, renderAuditState (packageVersionAudited version)]
+            [ [renderVersionNumber version.version, "LF " <> renderLfVersion version.lfVersion, renderAuditState (packageVersionAuditState version)]
             | version <- versions
             ]
     Just versionNumber -> do
@@ -131,39 +131,46 @@ searchPackages index term =
             [row package version " (package id)"]
         | otherwise -> []
     row package version suffix =
-      [renderPackagePath package.path, renderVersionNumber version.version <> suffix, renderAuditState (packageVersionAudited version), version.description]
+      [renderPackagePath package.path, renderVersionNumber version.version <> suffix, renderAuditState (packageVersionAuditState version), version.description]
 
 -- | What 'dependencyTree' has printed.
 data TreeState = TreeState
   { printed :: Set (PackagePath, VersionNumber)
-  , notAudited :: [Text]
-    -- ^ The versions without an audit that passed, in the order of the tree,
-    -- the last one first.
+  , withFailedAudits :: [Text]
+    -- ^ The versions with a failed audit, in the order of the tree, the last
+    -- one first.
+  , unaudited :: [Text]
+    -- ^ The versions without audits that passed or failed, in the order of
+    -- the tree, the last one first.
   , treeLines :: [Text]
     -- ^ The lines, the last one first.
   }
 
 -- | The output of @tree@. A version shown a second time gets "(*)" instead of
--- its dependencies. An audit covers one DAR, not its closure, so the last line
--- counts every unaudited version in the tree.
+-- its dependencies. An audit covers one DAR, not its closure, so the last
+-- lines count every version with a failed audit and every unaudited version
+-- in the tree.
 dependencyTree :: Index -> [RegistryDependency] -> Either DescribeError [Text]
 dependencyTree index roots = do
-  finalState <- execStateT (for_ roots printRoot) TreeState {printed = Set.empty, notAudited = [], treeLines = []}
-  let notAudited = reverse finalState.notAudited
-      count = Text.pack . show
+  finalState <- execStateT (for_ roots printRoot) TreeState {printed = Set.empty, withFailedAudits = [], unaudited = [], treeLines = []}
+  let count = Text.pack . show
+      countLine (singular, plural) names =
+        [ count (length names)
+            <> " of "
+            <> count (Set.size finalState.printed)
+            <> (if length names == 1 then singular else plural)
+            <> ": "
+            <> Text.intercalate ", " names
+        | not (null names)
+        ]
   pure $
     reverse finalState.treeLines
-      <> [ ""
-         , case notAudited of
-            [] -> "Every dependency is audited"
-            [name] -> "1 of " <> count (Set.size finalState.printed) <> " dependencies is unaudited: " <> name
-            _ ->
-              count (length notAudited)
-                <> " of "
-                <> count (Set.size finalState.printed)
-                <> " dependencies are unaudited: "
-                <> Text.intercalate ", " notAudited
-         ]
+      <> [""]
+      <> case (reverse finalState.withFailedAudits, reverse finalState.unaudited) of
+        ([], []) -> ["Every dependency is audited"]
+        (withFailedAudits, unaudited) ->
+          countLine (" dependencies with failed audit", " dependencies with failed audits") withFailedAudits
+            <> countLine (" dependencies is unaudited", " dependencies are unaudited") unaudited
   where
     entries = indexEntries index
 
@@ -179,13 +186,16 @@ dependencyTree index roots = do
           name = renderPackageVersion dependency.path dependency.pinnedVersion
           children = version.dependencies
           isPrinted = key `Set.member` state.printed
+          auditState = packageVersionAuditState version
           addLine line = modify' (\current -> current {treeLines = line : current.treeLines})
       if isPrinted && not (null children)
         then addLine (linePrefix <> name <> label <> " (*)")
         else do
-          addLine (linePrefix <> name <> label <> "  " <> renderAuditState (packageVersionAudited version))
-          unless (isPrinted || packageVersionAudited version) $
-            modify' (\current -> current {notAudited = name : current.notAudited})
+          addLine (linePrefix <> name <> label <> "  " <> renderAuditState auditState)
+          unless isPrinted $ case auditState of
+            FailedAudit -> modify' (\current -> current {withFailedAudits = name : current.withFailedAudits})
+            Unaudited -> modify' (\current -> current {unaudited = name : current.unaudited})
+            Audited -> pure ()
           modify' (\current -> current {printed = Set.insert key current.printed})
           for_ (zip [1 :: Int ..] children) $ \(position, child) -> do
             let isLast = position == length children

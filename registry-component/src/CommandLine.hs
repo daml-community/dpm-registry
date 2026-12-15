@@ -32,15 +32,16 @@ data DamlYamlWrite = DryRun | WriteAndInstall
 data CommandLine
   = Init {registryUrl :: RegistryUrl, author :: Maybe IdentityName, description :: Maybe Text}
   | Sync {gittufCheck :: GittufCheck}
-  | Update {allowAuditDowngrade :: Bool, damlYamlWrite :: DamlYamlWrite}
+  | Update {allowAuditDowngrade :: Bool, allowFailedAudits :: Bool, damlYamlWrite :: DamlYamlWrite}
   | Add
       { packagePath :: PackagePath
       , constraintWords :: [Text]
       , auditPolicy :: Maybe AuditPolicy
       , allowAuditDowngrade :: Bool
+      , allowFailedAudits :: Bool
       , damlYamlWrite :: DamlYamlWrite
       }
-  | Remove {packagePath :: PackagePath, allowAuditDowngrade :: Bool, damlYamlWrite :: DamlYamlWrite}
+  | Remove {packagePath :: PackagePath, allowAuditDowngrade :: Bool, allowFailedAudits :: Bool, damlYamlWrite :: DamlYamlWrite}
   | Publish {sdkVersion :: Maybe SdkVersion}
   | AuditDar AuditOptions
   | Info {packagePath :: PackagePath, version :: Maybe VersionNumber}
@@ -66,7 +67,7 @@ commandLineParser =
   hsubparser $
     commandOf "init" "Prepare daml.yaml for the registry plugin" initParser
       <> commandOf "sync" "Fetch the latest registry data" (Sync <$> verifyGittufSwitch)
-      <> commandOf "update" "Pin the dependencies to the newest versions matching the constraints" (Update <$> allowAuditDowngradeSwitch <*> damlYamlWriteOptions)
+      <> commandOf "update" "Pin the dependencies to the newest versions matching the constraints" (Update <$> allowAuditDowngradeSwitch <*> allowFailedAuditsSwitch <*> damlYamlWriteOptions)
       <> command
         "add"
         ( info
@@ -77,7 +78,7 @@ commandLineParser =
       <> commandOf
         "remove"
         "Remove a registry dependency and update the pins"
-        (Remove <$> argument packagePathReader (metavar "PACKAGE-PATH") <*> allowAuditDowngradeSwitch <*> damlYamlWriteOptions)
+        (Remove <$> argument packagePathReader (metavar "PACKAGE-PATH") <*> allowAuditDowngradeSwitch <*> allowFailedAuditsSwitch <*> damlYamlWriteOptions)
       <> commandOf
         "publish"
         "Build the package and upload it to the registry"
@@ -112,6 +113,11 @@ commandLineParser =
       switch
         ( long "allow-audit-downgrade"
             <> help "Allow replacing audited versions with unaudited ones"
+        )
+    allowFailedAuditsSwitch =
+      switch
+        ( long "allow-failed-audits"
+            <> help "Allow dependencies with a failed audit, including transitive ones"
         )
     verifyGittufSwitch =
       flag
@@ -158,6 +164,7 @@ commandLineParser =
               <|> auditPolicyFlag IgnoreAudits "Use the newest version of the package according to the constraints, ignoring audited status"
           )
         <*> allowAuditDowngradeSwitch
+        <*> allowFailedAuditsSwitch
         <*> damlYamlWriteOptions
     auditPolicyFlag policy description = flag' policy (long (Text.unpack (renderAuditPolicy policy)) <> help description)
     auditParser =

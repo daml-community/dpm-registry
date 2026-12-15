@@ -12,6 +12,8 @@ module Types.Index
   , packageVersionAudited
   , packageVersionInsecure
   , packageVersionPrincipalAudit
+  , AuditState (..)
+  , packageVersionAuditState
   , PublishedSource (..)
   , newestFirst
   , RegistryDependencies
@@ -56,10 +58,10 @@ import Control.Exception (Exception (..))
 import Data.Bifunctor (first)
 import SdkCatalog (SdkCatalog)
 import Types.Shared
-import Types.Audit (Assessment (..), Audit (..), AuditId, Decision (..), IdentityRepository (..), RepositoryAudit (..), repositoryAuditPassed)
+import Types.Audit (Audit (..), AuditId, IdentityRepository (..), RepositoryAudit (..), repositoryAuditFailed, repositoryAuditPassed)
 import Types.Identity (Identity)
 import Control.Monad (guard)
-import Data.Maybe (isNothing, listToMaybe)
+import Data.Maybe (listToMaybe)
 import Data.Text (Text)
 import Data.Time (UTCTime)
 import GHC.Generics (Generic)
@@ -185,24 +187,28 @@ data PackageVersion = PackageVersion
   }
   deriving stock (Generic, Eq, Show)
 
--- | Whether one of the 'audits' passed.
+-- | Whether one of the 'audits' passed and none failed.
 packageVersionAudited :: PackageVersion -> Bool
-packageVersionAudited version = any repositoryAuditPassed version.audits
+packageVersionAudited version = any repositoryAuditPassed version.audits && not (packageVersionInsecure version)
 
--- | Whether a valid audit of the version failed
--- For no audits this is false
+-- | Whether a valid audit of the version failed.
 packageVersionInsecure :: PackageVersion -> Bool
 packageVersionInsecure version = any repositoryAuditFailed version.audits
 
--- | If a package is audited, the audit that deemed it
--- insecure or secure.
+data AuditState = FailedAudit | Audited | Unaudited
+  deriving stock (Eq, Show)
+
+packageVersionAuditState :: PackageVersion -> AuditState
+packageVersionAuditState version
+  | packageVersionInsecure version = FailedAudit
+  | packageVersionAudited version = Audited
+  | otherwise = Unaudited
+
+-- | The audit that decides the version's audit state: the first valid failed
+-- audit, or else the first valid passed one.
 packageVersionPrincipalAudit :: PackageVersion -> Maybe AuditId
 packageVersionPrincipalAudit version =
   (.report.auditId) <$> listToMaybe (filter repositoryAuditFailed version.audits <> filter repositoryAuditPassed version.audits)
-
-repositoryAuditFailed :: RepositoryAudit -> Bool
-repositoryAuditFailed audit =
-  isNothing audit.revocation && isNothing audit.keyRevocation && audit.report.assessment.decision == Failed
 
 instance ToJSON PackageVersion where
   toJSON version = case toJSONWithComputedField "audited" packageVersionAudited version of

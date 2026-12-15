@@ -33,6 +33,7 @@ module Types.Audit
   , AuditRevocation (..)
   , RepositoryAudit (..)
   , repositoryAuditPassed
+  , repositoryAuditFailed
   , IdentityRepository (..)
   ) where
 
@@ -230,6 +231,12 @@ repositoryAuditPassed audit =
   isNothing audit.revocation
     && isNothing audit.keyRevocation
     && audit.report.assessment.decision == Passed
+
+repositoryAuditFailed :: RepositoryAudit -> Bool
+repositoryAuditFailed audit =
+  isNothing audit.revocation
+    && isNothing audit.keyRevocation
+    && audit.report.assessment.decision == Failed
 
 instance ToJSON RepositoryAudit where
   toJSON = toJSONWithComputedField "passed" repositoryAuditPassed

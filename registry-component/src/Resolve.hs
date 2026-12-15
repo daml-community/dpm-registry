@@ -5,6 +5,7 @@ module Resolve
   , Solution (..)
   , solve
   , auditPreferenceNotices
+  , failedAuditPinWarnings
   , UpdatePlan (..)
   , planUpdate
   , PinnedVersion (..)
@@ -52,6 +53,10 @@ import Types.Index
   , PackagePath
   , PackageVersion (..)
   , packageVersionAudited
+  , packageVersionInsecure
+  , packageVersionAuditState
+  , packageVersionPrincipalAudit
+  , AuditState
   , PinnedVersionOutsideConstraint
   , PinnedDependencyError (..)
   , RegistryDependency (..)
@@ -68,6 +73,7 @@ import Types.Index
   , renderPinnedVersionOutsideConstraint
   , versionClosure
   )
+import Types.Audit (AuditId (..))
 import Types.Shared (VersionNumber, renderVersionNumber)
 
 data ResolveError
@@ -161,14 +167,16 @@ data Solution = Solution
   , packagesWithUnmetAuditPreference :: [PackagePath]
   }
 
--- | Selects a compatible version of each registry dependency.
+-- | Selects a compatible version of each registry dependency. Without
+-- @allowFailedAudits@, it skips the versions that have a failed audit or have
+-- a transitive dependency with one.
 --
 -- Entries with 'PreferAudits' get audited versions where a solution allows it.
 -- We require audits for all of them at once, and if that fails, for one at a
 -- time, dependencies first, so a package's preference can't lose to a
 -- package that contains it.
-solve :: Index -> DamlYaml -> Either ResolveError Solution
-solve index damlYaml =
+solve :: Index -> DamlYaml -> Bool -> Either ResolveError Solution
+solve index damlYaml allowFailedAudits =
   case solveRequiringAudits (pathsRequiringAudits <> Set.fromList pathsPreferringAudits) of
     Left failure | dependsOnSelection failure -> do
       requiringAuditsWherePossible <-
@@ -195,7 +203,7 @@ solve index damlYaml =
     pathsRequiringAudits = Set.fromList [entry.path | entry <- registryEntries, entryAuditPolicy damlYaml entry == RequireAudits]
     pathsPreferringAudits =
       map (.path) (dependenciesFirst [entry | entry <- registryEntries, entryAuditPolicy damlYaml entry == PreferAudits])
-    solveRequiringAudits = solveWithAuditRequirements index damlYaml
+    solveRequiringAudits = solveWithAuditRequirements index damlYaml allowFailedAudits
     entries = indexEntries index
     pathsInClosuresOf entry =
       Set.fromList
@@ -217,8 +225,8 @@ solve index damlYaml =
 
 -- | The solve works on package paths, so it fails when the selected versions
 -- contain one package name under two paths, even if other versions avoid that.
-solveWithAuditRequirements :: Index -> DamlYaml -> Set PackagePath -> Either ResolveError Solution
-solveWithAuditRequirements index damlYaml pathsRequiringAudits = do
+solveWithAuditRequirements :: Index -> DamlYaml -> Bool -> Set PackagePath -> Either ResolveError Solution
+solveWithAuditRequirements index damlYaml allowFailedAudits pathsRequiringAudits = do
   let entries = indexEntries index
   entriesToSolve <- for damlYaml.registryDependencies $ \entry -> do
     versions <- maybe (Left (PackageNotInIndex entry.path)) Right (Map.lookup entry.path entries)
@@ -235,6 +243,13 @@ solveWithAuditRequirements index damlYaml pathsRequiringAudits = do
                      , not (packageVersionAudited closureVersion)
                      ]
             | otherwise = []
+          failedAuditReasons
+            | allowFailedAudits = []
+            | otherwise =
+                [ ContainsFailedAudit path containedVersion.version
+                | (path, containedVersion) <- (entry.path, version) : closureVersions
+                , packageVersionInsecure containedVersion
+                ]
       pure
         EntryVersion
           { indexVersion = version
@@ -246,7 +261,7 @@ solveWithAuditRequirements index damlYaml pathsRequiringAudits = do
                 | (declaringPath, declaringVersion) <- (entry.path, version) : closureVersions
                 , dependency <- declaringVersion.dependencies
                 ]
-          , forbiddenReasons = auditReasons
+          , forbiddenReasons = failedAuditReasons <> auditReasons
           , unauditedInClosure =
               Map.fromListWith (flip (<>)) [(path, [closureVersion.version]) | (path, closureVersion) <- closureVersions, not (packageVersionAudited closureVersion)]
           }
@@ -302,13 +317,13 @@ pinChanges index location oldEntries newEntries =
   where
     (pinsNotInIndex, oldVersions) = partitionEithers (pinnedVersionsOfEntries (versionsByOciReference index) location oldEntries)
     newVersions = rights (pinnedVersionsOfEntries (versionsByOciReference index) location newEntries)
-    pinnedVersion (path, version) = PinnedVersion {path, version = version.version, audited = packageVersionAudited version}
+    pinnedVersion (path, version) = PinnedVersion {path, version = version.version, auditState = packageVersionAuditState version}
 
 -- | A version of a registry package in data-dependencies.
 data PinnedVersion = PinnedVersion
   { path :: PackagePath
   , version :: VersionNumber
-  , audited :: Bool
+  , auditState :: AuditState
   }
 
 data PinChange
@@ -347,7 +362,7 @@ pinnedVersionChanges oldVersions newVersions pinsNotInIndex =
 
 renderPinChange :: PinChange -> Text
 renderPinChange = \case
-  VersionAdded {added} -> "Adding " <> renderPackageVersion added.path added.version <> " (" <> renderAuditState added.audited <> ")"
+  VersionAdded {added} -> "Adding " <> renderPackageVersion added.path added.version <> " (" <> renderAuditState added.auditState <> ")"
   VersionRemoved {removed} -> "Removing " <> renderPackageVersion removed.path removed.version
   VersionReplaced {removed, added} ->
     (if added.version < removed.version then "Downgrading " else "Updating ")
@@ -357,9 +372,9 @@ renderPinChange = \case
       <> " -> "
       <> renderVersionNumber added.version
       <> " ("
-      <> ( if removed.audited == added.audited
-             then renderAuditState added.audited
-             else renderAuditState removed.audited <> " -> " <> renderAuditState added.audited
+      <> ( if removed.auditState == added.auditState
+             then renderAuditState added.auditState
+             else renderAuditState removed.auditState <> " -> " <> renderAuditState added.auditState
          )
       <> ")"
   PinNotInIndexRemoved {pinNotInIndex} -> "Removing " <> pinNotInIndex <> " (not in the registry index)"
@@ -373,10 +388,10 @@ pinChangeLine solution path changes =
     (_, []) -> (unchangedPinLine, changes)
   where
     packageText = renderPackagePath path
-    versionWithAuditState version audited = renderVersionNumber version <> " (" <> renderAuditState audited <> ")"
+    versionWithAuditState version auditState = renderVersionNumber version <> " (" <> renderAuditState auditState <> ")"
     lineOfChange = \case
       VersionAdded {added}
-        | added.path == path -> Just ("Pinning " <> packageText <> " " <> versionWithAuditState added.version added.audited)
+        | added.path == path -> Just ("Pinning " <> packageText <> " " <> versionWithAuditState added.version added.auditState)
       VersionRemoved {removed}
         | removed.path == path -> Just ("Unpinning " <> renderPackageVersion path removed.version)
       VersionReplaced {removed, added}
@@ -385,14 +400,14 @@ pinChangeLine solution path changes =
               ( "Pinning "
                   <> packageText
                   <> " "
-                  <> versionWithAuditState added.version added.audited
+                  <> versionWithAuditState added.version added.auditState
                   <> " instead of "
-                  <> versionWithAuditState removed.version removed.audited
+                  <> versionWithAuditState removed.version removed.auditState
               )
       _ -> Nothing
     unchangedPinLine = do
       version <- Map.lookup path solution.selectedVersions
-      pure ("Pinning " <> packageText <> " " <> versionWithAuditState version.version (packageVersionAudited version))
+      pure ("Pinning " <> packageText <> " " <> versionWithAuditState version.version (packageVersionAuditState version))
 
 addsNewDars :: [PinChange] -> Bool
 addsNewDars = any $ \case
@@ -403,8 +418,8 @@ addsNewDars = any $ \case
 -- | Hints to add @--audited@. An entry gets one when it doesn't have an audit
 -- policy, the project's is 'IgnoreAudits', the solution has unaudited
 -- versions of its package, and a solve with audits on the entry succeeds.
-auditHints :: Index -> DamlYaml -> Solution -> [Text]
-auditHints index damlYaml solution =
+auditHints :: Index -> DamlYaml -> Bool -> Solution -> [Text]
+auditHints index damlYaml allowFailedAudits solution =
   concat
     [ [ "Hint: "
           <> joinVersions entry.path unauditedVersions
@@ -425,7 +440,7 @@ auditHints index damlYaml solution =
     , -- Most entries do not have an audited version, and for them the solve
       -- with audited fails, so skip it.
       any (\otherVersion -> packageVersionAudited otherVersion && matches entry.constraint otherVersion.version) (Map.elems versionsOfEntry)
-    , Right _ <- [solve index (withAudited entry)]
+    , Right _ <- [solve index (withAudited entry) allowFailedAudits]
     ]
   where
     entries = indexEntries index
@@ -580,13 +595,11 @@ unmetAuditPreferenceReasons unmet = case unmet.cause of
 -- when the pins have only audited versions of such a package.
 auditPreferenceNotices :: Index -> DamlYaml -> Solution -> Bool -> Either ResolveError [Text]
 auditPreferenceNotices index damlYaml solution allowAuditDowngrade = do
-  location <- pinLocation index damlYaml
-  pinnedVersionsWithClosures <-
-    withClosures (indexEntries index) (rights (pinnedVersionsOfEntries (versionsByOciReference index) location damlYaml.dataDependencies))
+  pinnedVersions <- pinnedVersionsWithClosures index damlYaml
   let refusedDowngrades =
         [ RefusedAuditDowngrade {auditedVersionsNow = Set.toAscList (Set.fromList (map (.version) versionsOfPackage)), unmetPreference}
         | unmetPreference <- unmetPreferences
-        , let versionsOfPackage = [version | (path, version) <- pinnedVersionsWithClosures, path == unmetPreference.packagePath]
+        , let versionsOfPackage = [version | (path, version) <- pinnedVersions, path == unmetPreference.packagePath]
         , not (null versionsOfPackage)
         , all packageVersionAudited versionsOfPackage
         ]
@@ -615,6 +628,30 @@ auditPreferenceNotices index damlYaml solution allowAuditDowngrade = do
       | path <- solution.packagesWithUnmetAuditPreference
       , Just entry <- [find ((== path) . (.path)) registryEntries]
       ]
+
+-- | One warning for each version with a failed audit among the pins and
+-- their closures.
+failedAuditPinWarnings :: Index -> DamlYaml -> Either ResolveError [Text]
+failedAuditPinWarnings index damlYaml
+  | null damlYaml.registryDependencies = Right []
+  | otherwise = do
+      pinnedVersions <- pinnedVersionsWithClosures index damlYaml
+      let versionsWithFailedAudits = Map.fromList [((path, version.version), version) | (path, version) <- pinnedVersions, packageVersionInsecure version]
+      pure
+        [ line
+        | ((path, versionNumber), version) <- Map.toList versionsWithFailedAudits
+        , line <-
+            [ "Warning: "
+                <> renderPackageVersion path versionNumber
+                <> maybe " has a failed audit" (\(AuditId auditId) -> " has the failed audit " <> auditId) (packageVersionPrincipalAudit version)
+            , "  to replace it, run `dpm registry update`"
+            ]
+        ]
+
+pinnedVersionsWithClosures :: Index -> DamlYaml -> Either ResolveError [(PackagePath, PackageVersion)]
+pinnedVersionsWithClosures index damlYaml = do
+  location <- pinLocation index damlYaml
+  withClosures (indexEntries index) (rights (pinnedVersionsOfEntries (versionsByOciReference index) location damlYaml.dataDependencies))
 
 dependenciesFromPins :: Map OciReference (PackagePath, PackageVersion) -> ArtifactLocation -> DamlYaml -> Either ResolveError [RegistryDependency]
 dependenciesFromPins byReference location damlYaml = do
