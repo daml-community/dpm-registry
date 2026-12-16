@@ -61,7 +61,7 @@ import Types.Shared
 import Types.Audit (Audit (..), AuditId, IdentityRepository (..), RepositoryAudit (..), repositoryAuditFailed, repositoryAuditPassed)
 import Types.Identity (Identity)
 import Control.Monad (guard)
-import Data.Maybe (listToMaybe)
+import Data.Maybe (isJust, listToMaybe)
 import Data.Text (Text)
 import Data.Time (UTCTime)
 import GHC.Generics (Generic)
@@ -509,8 +509,8 @@ data DependentVersion = DependentVersion
 -- The package name check includes the dependents' paths, because their DARs
 -- contain the closure's DALFs too. With smart contract upgrades a ledger can
 -- run any version of a package on contracts of the pinned version, so each
--- version-spec has to match every version of its package in the closure and
--- the dependents.
+-- version-spec has to match every version of its package name in the closure
+-- and the dependents.
 indexClosure :: [DependentVersion] -> IndexEntries -> Either (NonEmpty ClosureError) IndexEntries
 indexClosure dependents entriesByPath =
   maybe (Right closure) Left . nonEmpty $
@@ -520,11 +520,12 @@ indexClosure dependents entriesByPath =
     <> [ DuplicatePackageName duplicateName duplicatePaths
        | (duplicateName, duplicatePaths) <- Map.toList pathsByName
        , Set.size duplicatePaths > 1
+       , not (any (hasEveryVersionOf duplicateName) duplicatePaths)
        ]
     <> [ VersionOutsideConstraint declaringVersion dependency version
        | (declaringVersion, dependencies) <- Map.toList dependenciesByVersion
        , dependency <- dependencies
-       , version <- maybe [] Set.toList (Map.lookup dependency.path versionsByPath)
+       , version <- maybe [] Set.toList (Map.lookup dependency.path.packageName versionsByName)
        , not (matches dependency.versionSpec version)
        ]
   where
@@ -547,11 +548,30 @@ indexClosure dependents entriesByPath =
       where
         pathAndVersion = (dependency.path, dependency.pinnedVersion)
 
+    -- A dependent that isn't in the index, such as an upload, doesn't have a
+    -- package ID here.
+    dependentAndClosureVersions :: [(PackagePath, VersionNumber, Maybe PackageId)]
+    dependentAndClosureVersions =
+      [ (dependent.path, dependent.version, indexPackageId dependent.path dependent.version)
+      | dependent <- dependents
+      ]
+        <> [(path, entry.version, Just entry.mainPackageId) | (path, entry) <- indexEntryList closure]
+
+    indexPackageId path version = (.mainPackageId) <$> lookupIndexVersion path version entriesByPath
+
     pathsByName :: Map PackageName (Set PackagePath)
     pathsByName =
       Map.fromListWith Set.union
-        [ (closurePath.packageName, Set.singleton closurePath)
-        | closurePath <- map (.path) dependents <> Map.keys closure <> map fst (Set.toList missingEntries)
+        [(path.packageName, Set.singleton path) | (path, _, _) <- dependentAndClosureVersions]
+
+    -- A name with such a path passes the duplicate check, because its
+    -- versions are versions of that path's package, which the registry
+    -- checked as upgrades of each other.
+    hasEveryVersionOf packageName candidatePath =
+      and
+        [ isJust packageId && indexPackageId candidatePath version == packageId
+        | (path, version, packageId) <- dependentAndClosureVersions
+        , path.packageName == packageName
         ]
 
     -- A package of the list can also be in the closure of another package of
@@ -562,9 +582,7 @@ indexClosure dependents entriesByPath =
         [((dependent.path, dependent.version), dependent.dependencies) | dependent <- dependents]
           <> [((path, entry.version), entry.dependencies) | (path, entry) <- indexEntryList closure]
 
-    versionsByPath :: Map PackagePath (Set VersionNumber)
-    versionsByPath =
-      Map.unionWith
-        Set.union
-        (Map.fromListWith Set.union [(dependent.path, Set.singleton dependent.version) | dependent <- dependents])
-        (Map.map Map.keysSet closure)
+    versionsByName :: Map PackageName (Set VersionNumber)
+    versionsByName =
+      Map.fromListWith Set.union
+        [(path.packageName, Set.singleton version) | (path, version, _) <- dependentAndClosureVersions]
