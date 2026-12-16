@@ -29,6 +29,8 @@ import Data.Maybe (fromMaybe, listToMaybe)
 import Data.Text (Text)
 import qualified Data.Text as Text
 import Data.Text.Encoding (decodeUtf8Lenient)
+import qualified Data.Text.Read as Text.Read
+import Data.Time.Clock.POSIX (posixSecondsToUTCTime)
 import Data.Traversable (for)
 import ExternalProcess (OutputMode (..), ProcessError (..), runProgram)
 import Network.URI (isURI)
@@ -262,9 +264,29 @@ data RepositoryWithFailures = RepositoryWithFailures
 readIdentityRepository :: FilePath -> IO (Either RepositoryError RepositoryWithFailures)
 readIdentityRepository clonePath = runExceptT $ do
   let clone = Clone clonePath
-  (identities, identityFailures) <- readIdentities clone
+  keyAdditions <- liftIO (readKeyAdditions clone)
+  (identities, identityFailures) <- readIdentities clone keyAdditions
   (audits, auditFailures) <- readAudits clone identities
   pure RepositoryWithFailures {repository = IdentityRepository {identities, audits}, failures = identityFailures <> auditFailures}
+
+-- | For each key under `identities/`, it will get the git
+-- commit that added it.
+readKeyAdditions :: Clone -> IO (Map FilePath KeyAddition)
+readKeyAdditions (Clone clonePath) =
+  handle (\(_ :: IOException) -> pure Map.empty) . handle (\(_ :: ProcessError) -> pure Map.empty) $ do
+    output <-
+      gitOutput
+        clonePath
+        ["log", "--no-show-signature", "--no-renames", "--relative", "--diff-filter=A", "--reverse", "--format=%x00%H %ct", "--name-only", "--", "identities/*/*/key.asc"]
+    pure (Map.fromListWith (\_ older -> older) (concatMap commitAdditions (Text.splitOn "\0" output)))
+  where
+    commitAdditions part = case Text.lines part of
+      header : paths
+        | [hash, seconds] <- Text.words header
+        , Right (posixSeconds, "") <- Text.Read.decimal @Integer seconds ->
+            let addition = KeyAddition {commit = CommitHash hash, committedAt = posixSecondsToUTCTime (fromInteger posixSeconds)}
+             in [(Text.unpack path, addition) | path <- paths, not (Text.null path)]
+      _ -> []
 
 tryUnlessCommandFailed :: Reading a -> Reading (Either RepositoryError a)
 tryUnlessCommandFailed reading =
@@ -304,8 +326,8 @@ git (Clone clonePath) arguments = catchCommandFailure (gitOutput clonePath argum
 
 -- | Skips an identity when any file of its directory is bad. (We couldn't skip
 -- just the bad files, think e.g. about a malformed revoke.json.)
-readIdentities :: Clone -> Reading (Map IdentityName Identity, [RepositoryError])
-readIdentities clone = do
+readIdentities :: Clone -> Map FilePath KeyAddition -> Reading (Map IdentityName Identity, [RepositoryError])
+readIdentities clone keyAdditions = do
   names <- listRepositoryDirectory clone "identities"
   results <- for names $ \name -> tryUnlessCommandFailed $ do
     let directory = "identities/" <> name
@@ -313,7 +335,7 @@ readIdentities clone = do
     provider <- except (first (InvalidDirectoryName directory) (parseIdentityName (Text.pack name)))
     meta <- readDocument clone (directory <> "/meta.json")
     keyNames <- filter (/= "meta.json") <$> listRepositoryDirectory clone directory
-    keys <- for keyNames $ \keyName -> readIdentityKey clone (directory <> "/" <> keyName) keyName
+    keys <- for keyNames $ \keyName -> readIdentityKey clone keyAdditions (directory <> "/" <> keyName) keyName
     identity <- except (identityWithKeys directory provider meta keys)
     pure (provider, identity)
   let (failures, identities) = partitionEithers results
@@ -330,8 +352,8 @@ identityWithKeys directory provider meta keys =
 
 -- | A report names its key by the name of the key directory, and the signature
 -- check reads key.asc, so the two have to be the same key.
-readIdentityKey :: Clone -> FilePath -> FilePath -> Reading (IdentityKey, Maybe KeyRevocation)
-readIdentityKey clone directory name = do
+readIdentityKey :: Clone -> Map FilePath KeyAddition -> FilePath -> FilePath -> Reading (IdentityKey, Maybe KeyRevocation)
+readIdentityKey clone keyAdditions directory name = do
   fingerprint <- except (first (InvalidDirectoryName directory) (parseFingerprint (Text.pack name)))
   requireDirectory clone directory
   let keyPath = directory <> "/key.asc"
@@ -345,7 +367,7 @@ readIdentityKey clone directory name = do
   let revocationPath = directory <> "/revoke.json"
   hasRevocation <- liftIO (doesFileExist (onDisk clone revocationPath))
   revocation <- if hasRevocation then Just <$> readDocument clone revocationPath else pure Nothing
-  pure (IdentityKey {fingerprint, key}, revocation)
+  pure (IdentityKey {fingerprint, key, added = Map.lookup keyPath keyAdditions}, revocation)
 
 -- | Reads the reports of every subdirectory of audits/dars/, by the digest of
 -- the DAR that they are about. A repository without audits/dars/ does not have

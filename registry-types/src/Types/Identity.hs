@@ -22,6 +22,7 @@ module Types.Identity
   , Identity (..)
   , IdentityMeta (..)
   , IdentityKey (..)
+  , KeyAddition (..)
   , RevokedKey (..)
   , KeyRevocation (..)
   , RevocationReason (..)
@@ -34,7 +35,7 @@ import Data.Text (Text)
 import Data.Time (UTCTime)
 import qualified Data.Text as Text
 import GHC.Generics (Generic)
-import Types.Shared (AsJsonString (..), IdentityName, JsonString (..), PublicKey, WithJsonOptions (..))
+import Types.Shared (AsJsonString (..), CommitHash, IdentityName, JsonString (..), PublicKey, WithJsonOptions (..))
 import Data.Char (isAsciiUpper, isDigit)
 
 -- | An OpenPGP primary key fingerprint, uppercase hexadecimal and without
@@ -77,9 +78,19 @@ data IdentityMeta = IdentityMeta
 data IdentityKey = IdentityKey
   { fingerprint :: Fingerprint
   , key :: PublicKey
+  , added :: Maybe KeyAddition
   }
   deriving stock (Generic, Eq, Show)
   deriving (FromJSON, ToJSON) via WithJsonOptions IdentityKey
+
+-- | The first commit of the identity repository that added the @key.asc@ of a
+-- key, for people to read.
+data KeyAddition = KeyAddition
+  { commit :: CommitHash
+  , committedAt :: UTCTime
+  }
+  deriving stock (Generic, Eq, Show)
+  deriving (FromJSON, ToJSON) via WithJsonOptions KeyAddition
 
 -- | A key directory with a @revoke.json@.
 data RevokedKey = RevokedKey
