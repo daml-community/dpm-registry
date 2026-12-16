@@ -4,15 +4,25 @@
 --
 -- The @Archive@ message has the @ArchivePayload@ in field 3. The payload has
 -- the minor version as text in field 3, and the LF 2 package in field 4.
-module DAR.LfVersion (dalfLfVersion) where
+module DAR.LfVersion
+  ( dalfLfVersion
+  , mainDalfLfVersion
+  ) where
 
+import qualified Codec.Archive.Zip as Zip
 import Control.Monad (guard)
 import Data.Bits (shiftL, shiftR, (.&.), (.|.))
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as ByteString
+import qualified Data.ByteString.Lazy as LazyByteString
+import DAR.Inspect (DarInspection (..), DarPackage (..))
 import Data.Text.Encoding (decodeUtf8Lenient)
 import Data.Word (Word64)
 import Types.Shared (LfVersion (..), parseLfMinorVersion)
+
+mainDalfLfVersion :: Zip.Archive -> DarInspection -> Maybe LfVersion
+mainDalfLfVersion archive dar =
+  dalfLfVersion . LazyByteString.toStrict . Zip.fromEntry =<< Zip.findEntryByPath dar.mainPackage.path archive
 
 dalfLfVersion :: ByteString -> Maybe LfVersion
 dalfLfVersion dalf = do

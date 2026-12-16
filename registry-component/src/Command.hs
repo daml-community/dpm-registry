@@ -27,7 +27,7 @@ import qualified Data.Text as Text
 import qualified Data.Text.IO as Text
 import Data.Text.Encoding (decodeUtf8Lenient, encodeUtf8)
 import Data.Time (NominalDiffTime, addUTCTime, getCurrentTime)
-import Dar (DarFile (..), DarManifestError, readDarFile)
+import Dar (DarFile (..), DarContentError, readDarFile)
 import DarUpload (DarUploadError)
 import ExternalProcess (OutputMode (..), ProcessError, nestedDpmEnvironment, runProgram)
 import Constraint
@@ -91,7 +91,7 @@ catchFailures action =
               , Handler (report @ResolveError)
               , Handler (report @CloneError)
               , Handler (report @InspectError)
-              , Handler (report @DarManifestError)
+              , Handler (report @DarContentError)
               , Handler (report @InstalledDarVerificationError)
               , Handler (report @DarUploadError)
               , Handler (report @SourceArchiveError)

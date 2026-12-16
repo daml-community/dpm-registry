@@ -149,15 +149,15 @@ data LfVersion = LfVersion
   { major :: Word64
   , minor :: LfMinorVersion
   }
-  deriving stock (Eq, Show)
-  deriving (FromJSON, ToJSON) via AsJsonString LfVersion
+  deriving stock (Eq, Ord, Show)
+  deriving (FromJSON, ToJSON, FromJSONKey, ToJSONKey) via AsJsonString LfVersion
 
 instance JsonString LfVersion where
   renderJsonString = renderLfVersion
   parseJsonString = parseLfVersion
 
 data LfMinorVersion = StableMinor Word64 | DevMinor
-  deriving stock (Eq, Show)
+  deriving stock (Eq, Ord, Show)
 
 parseLfMinorVersion :: Text -> Maybe LfMinorVersion
 parseLfMinorVersion = \case

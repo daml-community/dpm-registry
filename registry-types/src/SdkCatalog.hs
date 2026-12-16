@@ -19,7 +19,7 @@ import qualified Data.Set as Set
 import Data.Text (Text)
 import qualified Data.Text as Text
 import GHC.Generics (Generic)
-import Types.Shared (LfVersion, SdkVersion, SubPackage (..), WithJsonOptions (..), renderSdkVersion)
+import Types.Shared (LfVersion, SdkVersion, SubPackage (..), WithJsonOptions (..), renderLfVersion, renderSdkVersion)
 
 newtype SdkCatalog = SdkCatalog
   { byDamlcVersion :: Map SdkVersion SdkCatalogEntry
@@ -37,8 +37,7 @@ data SdkCatalogEntry = SdkCatalogEntry
     -- ^ A DAR manifest's SDK version can differ from the damlc version that
     -- built the DAR.
   , components :: Map Text SdkVersion
-  , lfVersion :: LfVersion
-  , packages :: [SubPackage]
+  , packagesByLfVersion :: Map LfVersion [SubPackage]
   }
   deriving stock (Generic, Eq, Show)
   deriving (FromJSON, ToJSON) via WithJsonOptions SdkCatalogEntry
@@ -57,9 +56,10 @@ validateSdkCatalog catalog = do
     case Map.lookup "damlc" entry.components of
       Just damlcVersion | damlcVersion == canonicalVersion -> pure ()
       _ -> Left (entryError canonicalVersion "must have components.damlc equal to its key")
-    let packageIds = map (.packageId) entry.packages
-    unless (length packageIds == Set.size (Set.fromList packageIds)) $
-      Left (entryError canonicalVersion "contains a package ID twice")
+    forM_ (Map.toList entry.packagesByLfVersion) $ \(lfVersion, packages) -> do
+      let packageIds = map (.packageId) packages
+      unless (length packageIds == Set.size (Set.fromList packageIds)) $
+        Left (entryError canonicalVersion ("contains a package ID twice for LF " <> renderLfVersion lfVersion))
   let manifestVersions = concatMap (Set.toList . (.manifestSdkVersions) . snd) (Map.toList catalog.byDamlcVersion)
   unless (length manifestVersions == Set.size (Set.fromList manifestVersions)) $
     Left "the SDK catalog has a manifest SDK version in multiple entries"

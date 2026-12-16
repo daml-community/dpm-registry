@@ -23,7 +23,6 @@ library
     import:           shared
     exposed-modules:  Config
                     , DAR.Artifact
-                    , DAR.LfVersion
                     , IndexEntry
                     , Oci.Distribution
                     , UpgradeCheck

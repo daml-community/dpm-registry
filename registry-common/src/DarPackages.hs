@@ -18,7 +18,7 @@ import Data.Text (Text)
 import qualified Data.Text as Text
 import SdkCatalog (SdkCatalog, SdkCatalogEntry (..), manifestCatalogEntry)
 import Types.Index (IndexEntries, PackagePath (..), PackageVersion (..), SubPackage (..), indexEntryList)
-import Types.Shared (PackageId, SdkVersion, renderPackageId, renderPackageName, renderVersionNumber)
+import Types.Shared (LfVersion, PackageId, SdkVersion, renderPackageId, renderPackageName, renderVersionNumber)
 
 -- | The DALFs of a DAR other than its main DALF, in package ID order.
 darSubPackages :: DarInspection -> [SubPackage]
@@ -39,15 +39,17 @@ data DarPackageError
 data PermittedDarPackages = PermittedDarPackages
   { sdkCatalog :: SdkCatalog
   , manifestSdkVersion :: SdkVersion
+  , lfVersion :: LfVersion
   , declaredClosure :: IndexEntries
   , previousMainPackageIds :: Set PackageId
   }
 
--- | The main DALF and declared dependency closure are required. SDK DALFs and
--- main DALFs of previous versions of the uploaded package are permitted.
+-- | The main DALF and declared dependency closure are required. The SDK DALFs
+-- of the DAR's SDK and main DALF's LF version in the catalog, and main DALFs
+-- of previous versions of the uploaded package, are permitted.
 -- Other registered packages do not become dependencies by occurring in a DAR.
 validateDarPackages :: PermittedDarPackages -> DarInspection -> [DarPackageError]
-validateDarPackages PermittedDarPackages {sdkCatalog = catalog, manifestSdkVersion, declaredClosure, previousMainPackageIds} dar =
+validateDarPackages PermittedDarPackages {sdkCatalog = catalog, manifestSdkVersion, lfVersion, declaredClosure, previousMainPackageIds} dar =
   map MissingDarPackage missingPackages <> unexpectedErrors
   where
     requiredPackages =
@@ -75,7 +77,12 @@ validateDarPackages PermittedDarPackages {sdkCatalog = catalog, manifestSdkVersi
       | (packageId, darPackage) <- Map.toList (Map.restrictKeys dar.packages sdkCandidateIds)
       , packageId `Set.notMember` sdkPackageIds
       ]
-    sdkPackageIds = foldMap (Set.fromList . map (.packageId) . (.packages)) (manifestCatalogEntry catalog manifestSdkVersion)
+    sdkPackageIds =
+      Set.fromList
+        [ sdkPackage.packageId
+        | entry <- toList (manifestCatalogEntry catalog manifestSdkVersion)
+        , sdkPackage <- Map.findWithDefault [] lfVersion entry.packagesByLfVersion
+        ]
 
 renderSubPackage :: SubPackage -> Text
 renderSubPackage SubPackage {packageId, packageName, packageVersion} =

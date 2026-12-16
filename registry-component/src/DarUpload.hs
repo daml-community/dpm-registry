@@ -137,7 +137,7 @@ uploadMetadataForDar metadata statedBuildVersions index darFile = do
           [ entry.mainPackageId
           | entry <- Map.elems (Map.findWithDefault Map.empty path entries)
           ]
-  for_ (nonEmpty (validateDarPackages PermittedDarPackages {sdkCatalog = index.sdkCatalog, manifestSdkVersion, declaredClosure = closure, previousMainPackageIds = publishedMainPackageIds} inspection)) (Left . InvalidDarPackages)
+  for_ (nonEmpty (validateDarPackages PermittedDarPackages {sdkCatalog = index.sdkCatalog, manifestSdkVersion, lfVersion = darFile.lfVersion, declaredClosure = closure, previousMainPackageIds = publishedMainPackageIds} inspection)) (Left . InvalidDarPackages)
   pure
     UploadMetadataFields
       { provider = metadata.provider

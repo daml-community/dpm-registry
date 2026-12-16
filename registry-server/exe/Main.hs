@@ -40,7 +40,7 @@ import System.IO (stderr)
 import System.Directory (copyFile, removePathForcibly, renameFile)
 import System.FilePath ((</>))
 import DAR.Inspect (DarInspection (..), DarPackage (..), InspectError (..), inspectDar)
-import DAR.LfVersion (dalfLfVersion)
+import DAR.LfVersion (mainDalfLfVersion)
 import qualified DAR.Manifest as Manifest
 import ExternalProcess (OutputMode (..), ProcessError (..), runProgram)
 import IdentityRepository (GittufCheck (..), RepositoryWithFailures (..), canonicalRepositoryUrl, readIdentityRepository, renderRepositoryError, syncClone)
@@ -559,7 +559,7 @@ checkVersionAndDependencies queuedUpload index = do
         [DependentVersion {path = uploadPath, version, dependencies = uploadMetadata.registryDependencies.elements}]
         entriesByPath
   let publishedMainPackageIds = Set.fromList [entry.mainPackageId | entry <- Map.elems publishedVersions]
-  forM_ (nonEmpty (validateDarPackages PermittedDarPackages {sdkCatalog = index.sdkCatalog, manifestSdkVersion = queuedUpload.inspectedDar.manifestSdkVersion, declaredClosure = closure, previousMainPackageIds = publishedMainPackageIds} queuedUpload.inspectedDar.darInspection)) $
+  forM_ (nonEmpty (validateDarPackages PermittedDarPackages {sdkCatalog = index.sdkCatalog, manifestSdkVersion = queuedUpload.inspectedDar.manifestSdkVersion, lfVersion = queuedUpload.inspectedDar.lfVersion, declaredClosure = closure, previousMainPackageIds = publishedMainPackageIds} queuedUpload.inspectedDar.darInspection)) $
     Left . UploadFailure status422 . renderDarPackageErrors
   pure latestPublished
 
@@ -769,10 +769,9 @@ inspectUpload darPath darContent = do
   version <-
     either (throwE . UploadFailure status422 . ("the main package of the DAR: " <>)) pure $
       parseVersionNumber darInspection.mainPackage.version
-  let mainDalfPath = darInspection.mainPackage.path
   lfVersion <-
-    maybe (throwE (UploadFailure status500 ("cannot read the LF version of " <> Text.pack mainDalfPath))) pure $
-      dalfLfVersion . LazyByteString.toStrict . Zip.fromEntry =<< Zip.findEntryByPath mainDalfPath darArchive
+    maybe (throwE (UploadFailure status400 ("cannot read the LF version of " <> Text.pack darInspection.mainPackage.path))) pure $
+      mainDalfLfVersion darArchive darInspection
   pure InspectedDar {darInspection, version, manifestSdkVersion, lfVersion}
 
 enqueueUpload :: ServerState -> Index -> ReceivedUpload -> InspectedDar -> ExceptT UploadFailure IO Text

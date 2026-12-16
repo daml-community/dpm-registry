@@ -18,6 +18,7 @@ library
     exposed-modules:  Audit
                     , Dar
                     , DAR.Inspect
+                    , DAR.LfVersion
                     , DAR.Manifest
                     , DarPackages
                     , DarYaml

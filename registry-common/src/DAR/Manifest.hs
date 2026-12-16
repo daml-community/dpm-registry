@@ -1,12 +1,8 @@
 -- | The SDK version declared by a DAR manifest.
-module DAR.Manifest
-  ( manifestSdkVersion
-  , readManifestSdkVersion
-  ) where
+module DAR.Manifest (manifestSdkVersion) where
 
 import qualified Codec.Archive.Zip as Zip
 import Data.Bifunctor (first)
-import Data.ByteString (ByteString)
 import qualified Data.ByteString.Lazy as LazyByteString
 import Data.Maybe (listToMaybe)
 import Data.Text (Text)
@@ -26,10 +22,3 @@ manifestSdkVersion archive = do
       , Just value <- [Text.stripPrefix "Sdk-Version:" line]
       ]
   first ("the Sdk-Version of the DAR manifest: " <>) (parseSdkVersion sdkVersionText)
-
-readManifestSdkVersion :: ByteString -> Either Text SdkVersion
-readManifestSdkVersion content = do
-  archive <-
-    first (("the DAR is not a zip archive: " <>) . Text.pack) $
-      Zip.toArchiveOrFail (LazyByteString.fromStrict content)
-  manifestSdkVersion archive
