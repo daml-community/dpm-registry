@@ -16,9 +16,9 @@ import Data.Set (Set)
 import qualified Data.Set as Set
 import Data.Text (Text)
 import qualified Data.Text as Text
-import SdkCatalog (SdkCatalog, SdkCatalogEntry (..), manifestCatalogEntry)
+import SdkCatalog (SdkCatalog (..), SdkCatalogEntry (..), manifestCatalogEntry)
 import Types.Index (IndexEntries, PackagePath (..), PackageVersion (..), SubPackage (..), indexEntryList)
-import Types.Shared (LfVersion, PackageId, SdkVersion, renderPackageId, renderPackageName, renderVersionNumber)
+import Types.Shared (LfVersion, PackageId, SdkVersion, renderLfVersion, renderPackageId, renderPackageName, renderSdkVersion, renderVersionNumber)
 
 -- | The DALFs of a DAR other than its main DALF, in package ID order.
 darSubPackages :: DarInspection -> [SubPackage]
@@ -34,6 +34,8 @@ darPackageAsSubPackage packageId DarPackage {name, version} =
 data DarPackageError
   = MissingDarPackage {subPackage :: SubPackage}
   | UnexpectedDarPackage {subPackage :: SubPackage}
+  | UnsupportedSdkVersion {manifestSdkVersion :: SdkVersion, supportedSdkVersions :: Set SdkVersion}
+  | UnsupportedLfVersion {manifestSdkVersion :: SdkVersion, lfVersion :: LfVersion, supportedLfVersions :: Set LfVersion}
   deriving stock (Eq, Show)
 
 data PermittedDarPackages = PermittedDarPackages
@@ -48,9 +50,23 @@ data PermittedDarPackages = PermittedDarPackages
 -- of the DAR's SDK and main DALF's LF version in the catalog, and main DALFs
 -- of previous versions of the uploaded package, are permitted.
 -- Other registered packages do not become dependencies by occurring in a DAR.
+-- A DAR of an SDK or LF version without catalog packages only gets an error
+-- for that, because listing each of its SDK DALFs would hide the cause.
 validateDarPackages :: PermittedDarPackages -> DarInspection -> [DarPackageError]
 validateDarPackages PermittedDarPackages {sdkCatalog = catalog, manifestSdkVersion, lfVersion, declaredClosure, previousMainPackageIds} dar =
-  map MissingDarPackage missingPackages <> unexpectedErrors
+  case manifestCatalogEntry catalog manifestSdkVersion of
+    Nothing ->
+      [UnsupportedSdkVersion {manifestSdkVersion, supportedSdkVersions = foldMap (.manifestSdkVersions) catalog.byDamlcVersion}]
+    Just entry -> case Map.lookup lfVersion entry.packagesByLfVersion of
+      Nothing ->
+        [UnsupportedLfVersion {manifestSdkVersion, lfVersion, supportedLfVersions = Map.keysSet entry.packagesByLfVersion}]
+      Just sdkPackages ->
+        let sdkPackageIds = Set.fromList (map (.packageId) sdkPackages)
+         in map MissingDarPackage missingPackages
+              <> [ UnexpectedDarPackage (darPackageAsSubPackage packageId darPackage)
+                 | (packageId, darPackage) <- Map.toList (Map.restrictKeys dar.packages sdkCandidateIds)
+                 , packageId `Set.notMember` sdkPackageIds
+                 ]
   where
     requiredPackages =
       Map.insert
@@ -72,17 +88,6 @@ validateDarPackages PermittedDarPackages {sdkCatalog = catalog, manifestSdkVersi
     missingPackages = Map.elems (Map.difference requiredPackages dar.packages)
     allowedPackageIds = Map.keysSet requiredPackages <> previousMainPackageIds
     sdkCandidateIds = Set.difference (Map.keysSet dar.packages) allowedPackageIds
-    unexpectedErrors =
-      [ UnexpectedDarPackage (darPackageAsSubPackage packageId darPackage)
-      | (packageId, darPackage) <- Map.toList (Map.restrictKeys dar.packages sdkCandidateIds)
-      , packageId `Set.notMember` sdkPackageIds
-      ]
-    sdkPackageIds =
-      Set.fromList
-        [ sdkPackage.packageId
-        | entry <- toList (manifestCatalogEntry catalog manifestSdkVersion)
-        , sdkPackage <- Map.findWithDefault [] lfVersion entry.packagesByLfVersion
-        ]
 
 renderSubPackage :: SubPackage -> Text
 renderSubPackage SubPackage {packageId, packageName, packageVersion} =
@@ -95,7 +100,19 @@ renderDarPackageError = \case
   UnexpectedDarPackage subPackage ->
     "the DAR contains the package "
       <> renderSubPackage subPackage
-      <> ", which is not in the declared dependency closure, the authenticated SDK packages, or the upgrade history of the uploaded package"
+      <> ", which is not in the declared dependency closure, the authenticated SDK packages, or the upgrade history of the uploaded package."
+  UnsupportedSdkVersion {manifestSdkVersion, supportedSdkVersions} ->
+    "the DAR was built with SDK "
+      <> renderSdkVersion manifestSdkVersion
+      <> ", which the registry does not accept; it accepts SDK versions "
+      <> Text.intercalate ", " (map renderSdkVersion (Set.toList supportedSdkVersions))
+  UnsupportedLfVersion {manifestSdkVersion, lfVersion, supportedLfVersions} ->
+    "the DAR was built with SDK "
+      <> renderSdkVersion manifestSdkVersion
+      <> " for LF "
+      <> renderLfVersion lfVersion
+      <> ", and the registry accepts DARs of that SDK only for LF "
+      <> Text.intercalate ", " (map renderLfVersion (Set.toList supportedLfVersions))
 
 renderDarPackageErrors :: NonEmpty DarPackageError -> Text
 renderDarPackageErrors errors = Text.intercalate "; " (map renderDarPackageError (toList errors))
