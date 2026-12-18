@@ -16,6 +16,7 @@ module Types.Api
   , AuthorizationHeader
   , AuthorizationSignatureHeader
   , IndexJson
+  , IndexJsonVersion1
   , IndexDocument (..)
   ) where
 
@@ -136,7 +137,9 @@ type RegistryApi multipartBackend =
     :> MultipartForm multipartBackend (MultipartData multipartBackend)
     :> PostAccepted '[PlainText] (Headers '[Header "Location" Text] Text)
     :<|> "v1" :> "uploads" :> Capture "upload-id" Text :> Get '[PlainText] Text
-    :<|> "v1" :> "index" :> Header "If-None-Match" Text :> Get '[IndexJson] (Headers '[Header "ETag" Text, Header "Cache-Control" Text] IndexDocument)
+    :<|> "v2" :> "index" :> Header "If-None-Match" Text :> Get '[IndexJson] (Headers '[Header "ETag" Text, Header "Cache-Control" Text] IndexDocument)
+    -- The 'Types.Index.Version1.Index' for plugins built before /v2/index.
+    :<|> "v1" :> "index" :> Header "If-None-Match" Text :> Get '[IndexJsonVersion1] (Headers '[Header "ETag" Text, Header "Cache-Control" Text] LazyByteString.ByteString)
 
 type AuthorizationHeader = "X-DPM-Upload-Authorization"
 
@@ -145,7 +148,18 @@ type AuthorizationSignatureHeader = "X-DPM-Upload-Authorization-Signature"
 data IndexJson
 
 instance Accept IndexJson where
+  contentType _ = "application/vnd.daml.registry.index.v2+json"
+
+data IndexJsonVersion1
+
+instance Accept IndexJsonVersion1 where
   contentType _ = "application/vnd.daml.registry.index.v0+json"
+
+instance MimeRender IndexJsonVersion1 LazyByteString.ByteString where
+  mimeRender _ = id
+
+instance MimeUnrender IndexJsonVersion1 LazyByteString.ByteString where
+  mimeUnrender _ = Right
 
 -- | An index and the exact JSON bytes that represent it. Keeping the bytes
 -- lets a client use the same entity tag as the server on its next request.

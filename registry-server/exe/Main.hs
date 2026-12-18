@@ -25,6 +25,7 @@ import Network.Wai.Parse (defaultParseRequestBodyOptions, setMaxRequestFilesSize
 import Network.Wai.Handler.Warp (run)
 import Network.HTTP.Types
 import qualified Types.Api as Api
+import qualified Types.Index.Version1 as IndexVersion1
 import Data.Aeson (eitherDecodeStrict, encode, eitherDecodeFileStrict)
 import Types.RegistryUrl (renderRegistryUrl)
 import Control.Concurrent (MVar, QSem, forkIO, newMVar, newQSem, threadDelay, withMVar)
@@ -703,7 +704,7 @@ uploadFailureServerError failure =
 application :: ServerState -> Application
 application state =
   serveWithContext (Proxy @(Api.RegistryApi Tmp)) (uploadMultipartOptions :. EmptyContext) $
-    uploadPackageHandler state :<|> uploadStatusHandler :<|> indexHandler state
+    uploadPackageHandler state :<|> uploadStatusHandler :<|> indexHandler state :<|> indexVersion1Handler state
 
 uploadMultipartOptions :: MultipartOptions Tmp
 uploadMultipartOptions =
@@ -826,8 +827,20 @@ uploadStatusHandler uploadIdText = do
 indexHandler :: ServerState -> Maybe Text -> Handler (Headers '[Servant.API.Header "ETag" Text, Servant.API.Header "Cache-Control" Text] Api.IndexDocument)
 indexHandler state ifNoneMatch = do
   index <- (.index) <$> liftIO (readIORef state.indexState)
-  let document = Api.IndexDocument {bytes = encode index, index}
-      entityTag = indexEntityTag (LazyByteString.toStrict document.bytes)
+  let bytes = encode index
+  indexResponse ifNoneMatch bytes Api.IndexDocument {bytes, index}
+
+indexVersion1Handler :: ServerState -> Maybe Text -> Handler (Headers '[Servant.API.Header "ETag" Text, Servant.API.Header "Cache-Control" Text] LazyByteString.ByteString)
+indexVersion1Handler state ifNoneMatch = do
+  index <- (.index) <$> liftIO (readIORef state.indexState)
+  let bytes = encode (IndexVersion1.fromIndex index)
+  indexResponse ifNoneMatch bytes bytes
+
+-- | Answers 304 Not Modified when If-None-Match has the entity tag of the
+-- encoded index.
+indexResponse :: Maybe Text -> LazyByteString.ByteString -> document -> Handler (Headers '[Servant.API.Header "ETag" Text, Servant.API.Header "Cache-Control" Text] document)
+indexResponse ifNoneMatch bytes document = do
+  let entityTag = indexEntityTag (LazyByteString.toStrict bytes)
       -- "no-cache" does not prevent caching. It tells a cache to revalidate a
       -- stored copy with If-None-Match before it uses the copy.
       cachingHeaders = [(hETag, entityTag), (hCacheControl, "no-cache")]

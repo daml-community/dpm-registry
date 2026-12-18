@@ -151,7 +151,7 @@ runRegistryRequest manager registryUrl methodAndUrl action = do
 
 uploadPackageRequest :: Text -> Text -> (LazyByteString.ByteString, MultipartData Mem) -> ClientM (Headers '[Header "Location" Text] Text)
 indexRequest :: Maybe Text -> ClientM (Headers '[Header "ETag" Text, Header "Cache-Control" Text] IndexDocument)
-uploadPackageRequest :<|> _ :<|> indexRequest = client (Proxy @(RegistryApi Mem))
+uploadPackageRequest :<|> _ :<|> indexRequest :<|> _ = client (Proxy @(RegistryApi Mem))
 
 -- | The path of the cached index of the registry server at a URL. Each
 -- registry server has its own cache directory, whose name has the host name
@@ -174,7 +174,7 @@ syncRegistryIndex environment url = do
   -- When the entity tag of the stored index matches, the server responds with
   -- 304 Not Modified and without a body.
   let entityTag = decodeUtf8Lenient . indexEntityTag <$> storedIndex
-      methodAndUrl = "GET " <> renderRegistryUrl url <> "/v1/index"
+      methodAndUrl = "GET " <> renderRegistryUrl url <> "/v2/index"
       changedIndexRequest =
         (Just <$> indexRequest entityTag) `catchError` \case
           FailureResponse _ response | (responseStatusCode response).statusCode == 304 -> pure Nothing

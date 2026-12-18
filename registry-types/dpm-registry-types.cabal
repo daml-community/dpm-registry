@@ -21,6 +21,7 @@ library
                     , Types.Audit
                     , Types.Identity
                     , Types.Index
+                    , Types.Index.Version1
                     , Types.RegistryUrl
                     , Types.Shared
     build-depends:    base ^>=4.22.0.0

@@ -93,7 +93,7 @@ let
       # This also stops the server of any other checkout.
       systemctl --user stop ${unitName}.service 2>/dev/null || true
 
-      # Without this check, the health check on /v1/index can get its response
+      # Without this check, the health check on /v2/index can get its response
       # from a server that runs outside systemd, for example from
       # `cabal run dpm-registry-server`.
       if zot_port_is_open 127.0.0.1 8080; then
@@ -110,7 +110,7 @@ let
         --setenv=PATH="$PATH" \
         "$binary" "$config_path"
 
-      zot_wait_for_http http://127.0.0.1:8080/v1/index ${unitName}.service 10
+      zot_wait_for_http http://127.0.0.1:8080/v2/index ${unitName}.service 10
 
       echo "registry-server: http://127.0.0.1:8080"
       echo "registry-server:   index  $root/.registry-server/index.json"
