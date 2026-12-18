@@ -8,6 +8,7 @@ module DamlYaml
   , DependencyEntry (..)
   , ComponentReference (..)
   , parseComponentReference
+  , componentReferences
   , renderComponentReference
   , DependencySource (..)
   , parseDependencySource
@@ -133,6 +134,15 @@ data ComponentReference = ComponentReference
   , version :: Text
   , digest :: Maybe Text
   }
+
+-- | The entries of a daml.yaml's components list. Entries that don't parse
+-- are left out.
+componentReferences :: Value -> [ComponentReference]
+componentReferences = \case
+  Object fields
+    | Just (Array entries) <- KeyMap.lookup "components" fields ->
+        [reference | String entry <- toList entries, Just reference <- [parseComponentReference entry]]
+  _ -> []
 
 parseComponentReference :: Text -> Maybe ComponentReference
 parseComponentReference entry = do
@@ -305,17 +315,9 @@ parseDamlYaml document = do
   forM_ ["name", "version", "source"] $ \key -> case document of
     Object fields | Just value <- KeyMap.lookup key fields, value /= Null -> Right ()
     _ -> Left (MissingField (toText key))
-  damlcVersion <- case document of
-    Object fields
-      | Just (Array entries) <- KeyMap.lookup "components" fields
-      , (versionText : _) <-
-          [ reference.version
-          | String entry <- toList entries
-          , Just reference <- [parseComponentReference entry]
-          , reference.name == "damlc"
-          ] ->
-          bimap (InvalidField "components") Just (parseSdkVersion versionText)
-    _ -> Right Nothing
+  damlcVersion <- case [reference.version | reference <- componentReferences document, reference.name == "damlc"] of
+    versionText : _ -> bimap (InvalidField "components") Just (parseSdkVersion versionText)
+    [] -> Right Nothing
   case iparse (damlYamlParser damlcVersion) document of
     ISuccess damlYaml -> Right damlYaml
     IError location problem -> Left (InvalidField (renderLocation location) (Text.pack problem))

@@ -47,6 +47,19 @@ data CommandLine
   | Info {packagePath :: PackagePath, version :: Maybe VersionNumber}
   | Search {term :: Text}
   | Tree
+  | DamlcUnpack
+      { packagePath :: PackagePath
+      , version :: Maybe VersionNumber
+      , outputDirectory :: Maybe FilePath
+      , allowSnapshotDamlc :: Bool
+      }
+  | DamlcVerify
+      { packagePath :: PackagePath
+      , version :: Maybe VersionNumber
+      , workDirectory :: Maybe FilePath
+      , allowSnapshotDamlc :: Bool
+      , closure :: Bool
+      }
   deriving stock (Eq, Show)
 
 -- | Parses the arguments of @dpm registry@, or returns the help text or the
@@ -98,17 +111,60 @@ commandLineParser =
         "Show information about a package or package version"
         ( Info
             <$> argument packagePathReader (metavar "PACKAGE-PATH")
-            <*> optional (argument (textArgument parseVersionNumber) (metavar "VERSION"))
+            <*> optional (argument versionNumberReader (metavar "VERSION"))
         )
       <> commandOf
         "search"
         "Search by package name, description or package id"
         (Search <$> strArgument (metavar "TERM"))
       <> commandOf "tree" "Show the project's dependency tree" (pure Tree)
+      <> commandOf "damlc" "Run a damlc command on a package of the registry" damlcParser
   where
     commandOf name description parser = command name (info parser (progDesc description))
     packagePathReader = textArgument parsePackagePath
+    versionNumberReader = textArgument parseVersionNumber
+    damlcParser =
+      hsubparser $
+        commandOf
+          "unpack"
+          "Unpack the DAR of a package into a directory that damlc build can rebuild (needs damlc >=3.8)"
+          ( DamlcUnpack
+              <$> argument packagePathReader (metavar "PACKAGE-PATH")
+              <*> optional (argument versionNumberReader (metavar "VERSION"))
+              <*> optional
+                ( strOption
+                    ( long "output"
+                        <> metavar "DIR"
+                        <> help "the directory to unpack into, must be empty/absent"
+                    )
+                )
+              <*> allowSnapshotDamlcSwitch
+          )
+          <> commandOf
+            "verify"
+            "Rebuild the DAR from its embedded daml.yaml and compare the package id (needs damlc >=3.8)"
+            ( DamlcVerify
+                <$> argument packagePathReader (metavar "PACKAGE-PATH")
+                <*> optional (argument versionNumberReader (metavar "VERSION"))
+                <*> optional
+                  ( strOption
+                      ( long "work-directory"
+                          <> metavar "DIR"
+                          <> help "the directory to unpack and rebuild in"
+                      )
+                  )
+                <*> allowSnapshotDamlcSwitch
+                <*> switch
+                  ( long "closure"
+                      <> help "verify the package and all its transitive dependencies"
+                  )
+            )
     damlYamlWriteOptions = flag WriteAndInstall DryRun (long "dry-run" <> help "Show the changes without making them")
+    allowSnapshotDamlcSwitch =
+      switch
+        ( long "allow-snapshot-damlc"
+            <> help "accept a DAR that records an unreleased damlc version"
+        )
     allowAuditDowngradeSwitch =
       switch
         ( long "allow-audit-downgrade"

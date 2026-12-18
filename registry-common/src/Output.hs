@@ -4,6 +4,13 @@ module Output
   , escapeTerminalControls
   , writeLines
   , writeStyledLines
+  , Style (..)
+  , bold
+  , dim
+  , red
+  , green
+  , yellow
+  , warning
   ) where
 
 import Data.Char (isControl, showLitChar)
@@ -12,6 +19,7 @@ import qualified Data.Map.Strict as Map
 import Data.Text (Text)
 import qualified Data.Text as Text
 import qualified Data.Text.IO as Text
+import System.Console.ANSI (Color (..), ColorIntensity (..), ConsoleIntensity (..), ConsoleLayer (..), SGR (..), setSGRCode)
 
 -- | Lines of plain and painted cells, with each cell but the last padded to
 -- the width of its column's plain text and two spaces between the cells.
@@ -25,6 +33,22 @@ alignColumns rows = map alignRow rows
         Text.concat [paintCell column cell | (column, cell) <- zip [0 ..] cells] <> lastCell
     paintCell column (plain, painted) =
       painted <> Text.replicate (Map.findWithDefault 0 column widths + 2 - Text.length plain) " "
+
+-- | Whether the text gets ANSI colours.
+newtype Style = Style Bool
+
+paint :: Style -> [SGR] -> Text -> Text
+paint (Style enabled) sgr text
+  | not enabled || Text.null text = text
+  | otherwise = Text.pack (setSGRCode sgr) <> text <> Text.pack (setSGRCode [Reset])
+
+bold, dim, red, green, yellow, warning :: Style -> Text -> Text
+bold style = paint style [SetConsoleIntensity BoldIntensity]
+dim style = paint style [SetConsoleIntensity FaintIntensity]
+red style = paint style [SetColor Foreground Dull Red]
+green style = paint style [SetColor Foreground Dull Green]
+yellow style = paint style [SetColor Foreground Dull Yellow]
+warning style = paint style [SetConsoleIntensity BoldIntensity, SetColor Foreground Dull Yellow]
 
 -- | Makes terminal control characters visible without quoting the text around them.
 escapeTerminalControls :: Text -> Text

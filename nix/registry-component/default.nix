@@ -195,7 +195,13 @@ let
   };
 in
 {
-  packages = { inherit registry-component-push; } // distributionPackages;
+  packages = {
+    inherit registry-component-push;
+    # The plugin executable of this checkout, for a flake that publishes the
+    # component itself instead of taking a distribution package.
+    inherit (haskellProject.hsPkgs.dpm-registry.components.exes) dpm-registry;
+  }
+  // distributionPackages;
 
   shell = {
     # The component signs uploads with gpg, checks signatures with gpgv and

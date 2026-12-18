@@ -11,7 +11,6 @@ module Audit
   , renderAuditDate
   , renderAuditState
   , auditExitCode
-  , Style (..)
   , renderAuditResult
   ) where
 
@@ -21,8 +20,7 @@ import Data.Maybe (fromMaybe)
 import Data.Text (Text)
 import qualified Data.Text as Text
 import Data.Time (UTCTime, defaultTimeLocale, formatTime)
-import Output (alignColumns, escapeTerminalControls)
-import System.Console.ANSI (Color (..), ColorIntensity (..), ConsoleIntensity (..), ConsoleLayer (..), SGR (..), setSGRCode)
+import Output (Style (..), alignColumns, bold, dim, escapeTerminalControls, green, red, warning, yellow)
 import System.Exit (ExitCode (..))
 import Types.Audit
 import Types.Identity (KeyRevocation (..), renderRevocationReason, revokesEveryAudit)
@@ -93,22 +91,6 @@ auditExitCode auditResult
   | any repositoryAuditPassed auditResult.reports && not (any repositoryAuditFailed auditResult.reports) = ExitSuccess
   | null auditResult.reports = ExitFailure 2
   | otherwise = ExitFailure 4
-
--- | Whether the text gets ANSI colours.
-newtype Style = Style Bool
-
-paint :: Style -> [SGR] -> Text -> Text
-paint (Style enabled) sgr text
-  | not enabled || Text.null text = text
-  | otherwise = Text.pack (setSGRCode sgr) <> text <> Text.pack (setSGRCode [Reset])
-
-bold, dim, red, green, yellow, warning :: Style -> Text -> Text
-bold style = paint style [SetConsoleIntensity BoldIntensity]
-dim style = paint style [SetConsoleIntensity FaintIntensity]
-red style = paint style [SetColor Foreground Dull Red]
-green style = paint style [SetColor Foreground Dull Green]
-yellow style = paint style [SetColor Foreground Dull Yellow]
-warning style = paint style [SetConsoleIntensity BoldIntensity, SetColor Foreground Dull Yellow]
 
 -- | Lists the reports that aren't valid after the valid ones, because they
 -- don't apply to the DAR.

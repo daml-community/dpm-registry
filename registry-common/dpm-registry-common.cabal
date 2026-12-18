@@ -17,6 +17,7 @@ library
         OverloadedStrings
     exposed-modules:  Audit
                     , Dar
+                    , DAR.Artifact
                     , DAR.Inspect
                     , DAR.LfVersion
                     , DAR.Manifest
@@ -25,6 +26,7 @@ library
                     , ExternalProcess
                     , Files
                     , IdentityRepository
+                    , Oci.Distribution
                     , Oci.Image
                     , Output
                     , PublisherSignature
@@ -39,6 +41,8 @@ library
                     , directory
                     , filepath
                     , network-uri
+                    , servant
+                    , servant-client
                     , temporary
                     , text
                     , time

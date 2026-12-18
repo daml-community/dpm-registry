@@ -26,11 +26,14 @@ library
                     , CommandLine
                     , DamlYaml
                     , DamlYaml.Edit
+                    , RecordedDamlc
                     , DarUpload
                     , Describe
                     , Environment
                     , IdentityClone
                     , InstalledDar
+                    , OciBlob
+                    , RegistryDar
                     , RegistryIndex
                     , Resolve
                     , Solve

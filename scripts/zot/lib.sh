@@ -10,15 +10,22 @@ zot_quadlet_directory() {
 # Print REGISTRY_CHECKOUT, or else $PWD or its closest parent directory that
 # has registry-component/dpm-registry.cabal. realpath resolves symbolic links,
 # so a symlinked path and its target give the same instance name and port.
+#
+# A caller that sets REGISTRY_CHECKOUT gets that directory without the check
+# for dpm-registry.cabal, because a demo in its own repository runs these
+# commands for a zot instance of its own and doesn't have a copy of the
+# plugin's source.
 zot_root() {
-  local dir=${REGISTRY_CHECKOUT:-$PWD}
-  if [ -z "${REGISTRY_CHECKOUT:-}" ]; then
-    while [ ! -f "$dir/registry-component/dpm-registry.cabal" ] && [ "$dir" != / ]; do
-      dir=$(dirname "$dir")
-    done
+  if [ -n "${REGISTRY_CHECKOUT:-}" ]; then
+    realpath "$REGISTRY_CHECKOUT"
+    return
   fi
+  local dir=$PWD
+  while [ ! -f "$dir/registry-component/dpm-registry.cabal" ] && [ "$dir" != / ]; do
+    dir=$(dirname "$dir")
+  done
   if [ ! -f "$dir/registry-component/dpm-registry.cabal" ]; then
-    printf 'zot: %s is not a checkout of dpm-registry\n  run the command in the checkout, or set REGISTRY_CHECKOUT to the checkout\n' "${REGISTRY_CHECKOUT:-$PWD}" >&2
+    printf 'zot: %s is not a checkout of dpm-registry\n  run the command in the checkout, or set REGISTRY_CHECKOUT to the checkout\n' "$PWD" >&2
     return 1
   fi
   realpath "$dir"

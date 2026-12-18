@@ -11,6 +11,7 @@ module Types.Shared
   , parseSdkVersion
   , renderSdkVersion
   , makeSdkVersion
+  , isReleaseSdkVersion
   , StatedBuildVersions (..)
   , LfVersion (..)
   , LfMinorVersion (..)
@@ -57,6 +58,7 @@ import Data.Text (Text)
 import qualified Data.Text as Text
 import Data.Word (Word64)
 import Data.Char (isAsciiLower, isAsciiUpper, isDigit)
+import Data.Functor.Const (Const (..))
 import qualified Salve
 import Web.HttpApiData (FromHttpApiData (..), ToHttpApiData)
 
@@ -136,6 +138,13 @@ renderSdkVersion (SdkVersion version) = Text.pack (Salve.renderVersion version)
 makeSdkVersion :: Word64 -> Word64 -> Word64 -> SdkVersion
 makeSdkVersion major minor patch = SdkVersion (Salve.makeVersion major minor patch [] [])
 
+-- | Whether a version is a release: major, minor and patch numbers without a
+-- prerelease or build part.
+isReleaseSdkVersion :: SdkVersion -> Bool
+isReleaseSdkVersion (SdkVersion version) =
+  null (getConst (Salve.preReleasesLens Const version))
+    && null (getConst (Salve.buildsLens Const version))
+
 -- | The manifest's Sdk-Version can be wrong, so the registry also records the
 -- versions the publisher gives.
 data StatedBuildVersions = StatedBuildVersions
@@ -156,6 +165,7 @@ instance JsonString LfVersion where
   renderJsonString = renderLfVersion
   parseJsonString = parseLfVersion
 
+-- | The order puts 'DevMinor' after every stable minor version.
 data LfMinorVersion = StableMinor Word64 | DevMinor
   deriving stock (Eq, Ord, Show)
 

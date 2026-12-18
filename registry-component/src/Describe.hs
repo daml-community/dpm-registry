@@ -3,6 +3,7 @@
 module Describe
   ( DescribeError (..)
   , describePackage
+  , resolveVersion
   , searchPackages
   , dependencyTree
   ) where
@@ -15,6 +16,7 @@ import Control.Monad.Trans.Class (lift)
 import Control.Monad.Trans.State.Strict (StateT, execStateT, get, modify')
 import Data.Foldable (for_)
 import Data.List (find)
+import Data.Maybe (listToMaybe)
 import qualified Data.Map.Strict as Map
 import Data.Set (Set)
 import qualified Data.Set as Set
@@ -32,6 +34,7 @@ data DescribeError
   | VersionMissing PackagePath VersionNumber [VersionNumber]
     -- ^ The version and the versions that the index has, the newest first.
   | PinnedVersionMissing PackagePath VersionNumber
+  | PackageWithoutVersions PackagePath
 
 instance Show DescribeError where
   show = displayException
@@ -46,6 +49,7 @@ instance Exception DescribeError where
         <> Text.intercalate ", " (map renderVersionNumber versions)
     PinnedVersionMissing path version ->
       renderMissingVersion path version <> indexSyncHint
+    PackageWithoutVersions path -> renderPackagePath path <> " does not have any versions"
 
 renderMissingVersion :: PackagePath -> VersionNumber -> Text
 renderMissingVersion path version =
@@ -54,15 +58,25 @@ renderMissingVersion path version =
     <> " of "
     <> renderPackagePath path
 
+-- | The index entry of a version of a package, or of its newest version when
+-- the version is 'Nothing'.
+resolveVersion :: Index -> PackagePath -> Maybe VersionNumber -> Either DescribeError PackageVersion
+resolveVersion index path requestedVersion = do
+  versions <- maybe (Left (PackageMissing path)) Right (versionsOfPackage index path)
+  case requestedVersion of
+    Nothing -> maybe (Left (PackageWithoutVersions path)) Right (listToMaybe versions)
+    Just version ->
+      maybe (Left (VersionMissing path version (map (.version) versions))) Right $
+        versionWithNumber version versions
+
 alignPlainColumns :: [[Text]] -> [Text]
 alignPlainColumns = alignColumns . map (map (\cell -> (cell, cell)))
 
 -- | The output of @info@.
 describePackage :: Index -> PackagePath -> Maybe VersionNumber -> Either DescribeError [Text]
 describePackage index path requestedVersion = do
-  package <- maybe (Left (PackageMissing path)) Right (find ((== path) . (.path)) index.packages)
-  let versions = newestFirst package.versions
-      renderedPath = renderPackagePath path
+  versions <- maybe (Left (PackageMissing path)) Right (versionsOfPackage index path)
+  let renderedPath = renderPackagePath path
   case requestedVersion of
     Nothing ->
       Right $
@@ -75,9 +89,7 @@ describePackage index path requestedVersion = do
             | version <- versions
             ]
     Just versionNumber -> do
-      version <-
-        maybe (Left (VersionMissing path versionNumber (map (.version) versions))) Right $
-          find ((== versionNumber) . (.version)) versions
+      version <- resolveVersion index path (Just versionNumber)
       let field label values = case values of
             [] -> [[label, "none"]]
             firstValue : otherValues -> [label, firstValue] : [["", value] | value <- otherValues]

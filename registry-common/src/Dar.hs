@@ -3,6 +3,7 @@ module Dar
   ( DarFile (..)
   , DarContentError (..)
   , readDarFile
+  , readDarContent
   ) where
 
 import qualified Codec.Archive.Zip as Zip
@@ -41,8 +42,13 @@ instance Exception DarContentError where
 -- 'darContent' also when the file changes. Throws a 'DarContentError' or a
 -- 'DAR.Inspect.InspectError'.
 readDarFile :: FilePath -> FilePath -> IO DarFile
-readDarFile dpmBinary darPath = do
-  darContent <- ByteString.readFile darPath
+readDarFile dpmBinary darPath = readDarContent dpmBinary =<< ByteString.readFile darPath
+
+-- | Reads a DAR from its bytes. 'inspectDar' takes a path, so this writes the
+-- bytes to a temporary file. Throws a 'DarContentError' or a
+-- 'DAR.Inspect.InspectError'.
+readDarContent :: FilePath -> ByteString -> IO DarFile
+readDarContent dpmBinary darContent = do
   archive <-
     either (throwIO . DarContentError . ("the DAR is not a zip archive: " <>) . Text.pack) pure $
       Zip.toArchiveOrFail (LazyByteString.fromStrict darContent)

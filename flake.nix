@@ -70,6 +70,7 @@
           dpm = import ./nix/dpm { inherit pkgs; };
           registry-component = import ./nix/registry-component { inherit pkgs haskellProject source; };
           publish-dar = import ./nix/publish-dar { inherit haskellProject; };
+          sdk-catalog = import ./nix/sdk-catalog { inherit pkgs; };
         };
 
       # Merge one field across all modules.

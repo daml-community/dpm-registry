@@ -2,6 +2,7 @@
 module RegistryIndex
   ( IndexError (..)
   , ServerError (..)
+  , renderClientError
   , newRegistryManager
   , runRegistryRequest
   , uploadPackageRequest
@@ -83,26 +84,41 @@ instance Exception ServerError where
     UnexpectedStatus {methodAndUrl, statusCode, reasonPhrase, body} ->
       methodAndUrl <> ": " <> Text.pack (show statusCode) <> " " <> reasonPhrase <> if Text.null body then "" else ": " <> body
     RequestFailed {registryUrl, methodAndUrl, clientError} ->
-      case clientError of
-        ConnectionError exception ->
-          case fromException exception of
-            Just httpException -> displayHttpException registryUrl methodAndUrl httpException
-            Nothing -> methodAndUrl <> ": " <> Text.pack (displayException exception)
-        DecodeFailure decodeError _ -> methodAndUrl <> ": " <> decodeError
-        other -> methodAndUrl <> ": " <> Text.pack (show other)
+      renderClientError ("the registry server at " <> renderRegistryUrl registryUrl) methodAndUrl clientError
+
+-- | Renders a failed request to the server of @serverDescription@, such as
+-- "the OCI registry at http://localhost:5000". A failure response isn't
+-- rendered with ClientError's show, since that contains the whole request and
+-- response.
+renderClientError :: Text -> Text -> ClientError -> Text
+renderClientError serverDescription methodAndUrl = \case
+  FailureResponse _ response ->
+    methodAndUrl
+      <> ": "
+      <> Text.pack (show (responseStatusCode response).statusCode)
+      <> " "
+      <> decodeUtf8Lenient (responseStatusCode response).statusMessage
+      <> case Text.strip (decodeUtf8Lenient (LazyByteString.toStrict (responseBody response))) of
+        "" -> ""
+        body -> ": " <> body
+  ConnectionError exception ->
+    case fromException exception of
+      Just httpException -> displayHttpException serverDescription methodAndUrl httpException
+      Nothing -> methodAndUrl <> ": " <> Text.pack (displayException exception)
+  DecodeFailure decodeError _ -> methodAndUrl <> ": " <> decodeError
+  other -> methodAndUrl <> ": " <> Text.pack (show other)
 
 -- HttpException doesn't define displayException, and its show contains the
 -- whole request.
-displayHttpException :: RegistryUrl -> Text -> HttpException -> Text
-displayHttpException registryUrl methodAndUrl httpException =
-  let unreachable reason = "cannot reach the registry server at " <> renderRegistryUrl registryUrl <> " (" <> reason <> ")"
+displayHttpException :: Text -> Text -> HttpException -> Text
+displayHttpException serverDescription methodAndUrl httpException =
+  let unreachable reason = "cannot reach " <> serverDescription <> " (" <> reason <> ")"
    in case httpException of
         HttpExceptionRequest _ (ConnectionFailure cause) ->
           unreachable (maybe (Text.pack (displayException cause)) (Text.pack . ioe_description) (fromException cause))
         HttpExceptionRequest _ ConnectionTimeout -> unreachable "the connection timed out"
         HttpExceptionRequest _ ResponseTimeout ->
-          "the registry server at "
-            <> renderRegistryUrl registryUrl
+          serverDescription
             <> " did not respond within "
             <> Text.pack (show registryResponseTimeoutSeconds)
             <> " seconds"

@@ -12,6 +12,7 @@ module Command
   ) where
 
 import Audit
+import Types.Audit (Audit (..))
 import Control.Exception (Exception (..), Handler (..), IOException, catches, onException, throwIO)
 import Control.Monad (unless, void, when)
 import Data.Foldable (for_, toList)
@@ -25,24 +26,29 @@ import Data.Maybe (fromMaybe, isJust)
 import Data.Text (Text)
 import qualified Data.Text as Text
 import qualified Data.Text.IO as Text
+import Data.Traversable (for)
 import Data.Text.Encoding (decodeUtf8Lenient, encodeUtf8)
 import Data.Time (NominalDiffTime, addUTCTime, getCurrentTime)
-import Dar (DarFile (..), DarContentError, readDarFile)
+import Dar (DarFile (..), DarContentError, readDarContent, readDarFile)
 import DarUpload (DarUploadError)
 import ExternalProcess (OutputMode (..), ProcessError, nestedDpmEnvironment, runProgram)
 import Constraint
 import DamlYaml
 import DamlYaml.Edit
 import DAR.Inspect (DarInspection (..), InspectError)
-import Describe (DescribeError, dependencyTree, describePackage, searchPackages)
-import Environment (Environment (..), EnvironmentError, requireDpmBinary, requireProjectDirectory)
+import Describe (DescribeError, dependencyTree, describePackage, resolveVersion, searchPackages)
+import Environment (Environment (..), EnvironmentError, cacheDirectory, requireDpmBinary, requireProjectDirectory)
 import IdentityClone (CloneError, defaultIdentityRepository, projectIdentityRepositoryUrl, readIdentityRepositoryClone, readIdentityRepositoryRevision, syncIdentityRepository)
 import IdentityRepository (GittufCheck (..), canonicalRepositoryUrl)
 import InstalledDar (InstalledDarVerificationError, verifyInstalledDars)
 import Oci.Image (sha256Of)
-import Output (writeLines, writeStyledLines)
+import Output (Style (..), green, red, writeLines, writeStyledLines)
 import qualified Codec.Archive.Zip as Zip
 import qualified Data.ByteString.Lazy as LazyByteString
+import RecordedDamlc (CompilerError, damlcVersionOfDar)
+import Network.HTTP.Client (Manager)
+import OciBlob (BlobError, fetchDar)
+import RegistryDar (DarClosure (..), closureExitCode, darClosureMembers, renderUnregisteredDalf)
 import SourceArchive (SourceArchiveError, sourceArchive)
 import Servant.API.ResponseHeaders (getResponse)
 import Servant.Multipart (FileData (..), Input (..), MultipartData (..))
@@ -52,15 +58,16 @@ import RegistryIndex
 import Resolve
 import System.Console.ANSI (hSupportsANSI)
 import System.Exit (ExitCode (..))
-import System.FilePath (takeDirectory, (</>))
+import System.Directory (createDirectoryIfMissing, makeAbsolute)
+import System.FilePath (takeBaseName, takeDirectory, (</>))
 import System.IO (stderr, stdout)
 import System.IO.Temp (withSystemTempDirectory)
 import System.Process.Typed (byteStringInput, proc, setEnv, setStdin, setWorkingDir)
 import Types.Api (UploadAuthorization (..), UploadContent (..), UploadMetadata (..), UploadMetadataFields (..), UploadPayload (..), namedPackageFiles)
 import Types.Identity (Fingerprint (..), Identity (..), IdentityKey (..))
-import Types.Index (AuditPolicy, DistinctPaths (..), Index (..), PackagePath (..), PackageVersion (..), renderPackagePath, renderUnacceptedCategories, unacceptedCategories, withIdentityRepository)
+import Types.Index (AuditPolicy, AuditState (..), DistinctPaths (..), Index (..), OciRegistry, PackagePath (..), PackageVersion (..), packageVersionAuditState, packageVersionPrincipalAudit, renderPackagePath, renderUnacceptedCategories, unacceptedCategories, withIdentityRepository)
 import Types.RegistryUrl (RegistryUrl, renderRegistryUrl)
-import Types.Shared (ArmoredSignature (..), CommitHash (..), DarDigest (..), IdentityName, PackageName, SourceDigest (..), StatedBuildVersions (..), renderArmoredSignature, renderIdentityName, renderPackageName, renderVersionNumber)
+import Types.Shared (ArmoredSignature (..), CommitHash (..), DarDigest (..), IdentityName, PackageName, SdkVersion, SourceDigest (..), StatedBuildVersions (..), VersionNumber, renderArmoredSignature, renderIdentityName, renderPackageId, renderPackageName, renderSdkVersion, renderVersionNumber)
 
 data CommandError
   = InvalidConstraintArgument {message :: Text}
@@ -96,6 +103,8 @@ catchFailures action =
               , Handler (report @DarUploadError)
               , Handler (report @SourceArchiveError)
               , Handler (report @DescribeError)
+              , Handler (report @BlobError)
+              , Handler (report @CompilerError)
               , Handler (report @CommandError)
               , Handler (report @ProcessError)
               , Handler (report @IOException)
@@ -104,14 +113,24 @@ catchFailures action =
     report :: forall failure a. (Exception failure) => failure -> IO (Either Text a)
     report = pure . Left . Text.pack . displayException
 
--- | A failure shows @command@ but not @options@, to keep temporary paths out
--- of the message.
-runDpm :: FilePath -> FilePath -> [String] -> [String] -> IO ()
-runDpm dpmBinary projectDirectory command options = do
+-- | Runs a dpm command that has to succeed. A failure shows @command@ but not
+-- @options@, to keep temporary paths out of the message.
+runDpm :: OutputMode -> FilePath -> FilePath -> [String] -> [String] -> IO ()
+runDpm outputMode dpmBinary projectDirectory command options =
+  void (runDpmProcess outputMode (== ExitSuccess) dpmBinary projectDirectory command options)
+
+-- | Runs a dpm command whose exit code is a result, such as damlc verify, and
+-- returns the exit code and, with 'CaptureOutput', its stdout and stderr.
+dpmExitCodeAndOutput :: OutputMode -> FilePath -> FilePath -> [String] -> [String] -> IO (ExitCode, Text)
+dpmExitCodeAndOutput outputMode dpmBinary projectDirectory command options = do
+  (exitCode, standardOutput, standardError) <- runDpmProcess outputMode (const True) dpmBinary projectDirectory command options
+  pure (exitCode, decodeUtf8Lenient standardOutput <> decodeUtf8Lenient standardError)
+
+runDpmProcess :: OutputMode -> (ExitCode -> Bool) -> FilePath -> FilePath -> [String] -> [String] -> IO (ExitCode, ByteString.ByteString, ByteString.ByteString)
+runDpmProcess outputMode acceptsExitCode dpmBinary projectDirectory command options = do
   nestedEnvironment <- nestedDpmEnvironment
-  void $
-    runProgram "dpm" ("dpm " <> Text.pack (unwords command)) "build and install the project" InheritOutput (== ExitSuccess) $
-      setWorkingDir projectDirectory (setEnv nestedEnvironment (proc dpmBinary (command <> options)))
+  runProgram "dpm" ("dpm " <> Text.pack (unwords command)) "build and install the project" outputMode acceptsExitCode $
+    setWorkingDir projectDirectory (setEnv nestedEnvironment (proc dpmBinary (command <> options)))
 
 verifyProjectInstalledDars :: Environment -> Index -> DamlYaml -> IO ()
 verifyProjectInstalledDars environment index damlYaml =
@@ -146,7 +165,7 @@ runCommandLine environment = \case
               , ociRegistry = index.ociRegistry
               , componentRegistry = environment.componentRegistry
               }
-        runDpm dpmBinary projectDirectory ["install", "package"] []
+        runDpm InheritOutput dpmBinary projectDirectory ["install", "package"] []
     pure ExitSuccess
   Sync {gittufCheck} -> do
     file <- readProjectDamlYaml environment
@@ -222,9 +241,9 @@ runCommandLine environment = \case
     dpmBinary <- requireDpmBinary environment
     void $ withSystemTempDirectory "publish" $ \directory -> do
       let darPath = directory </> "package.dar"
-      runDpm dpmBinary projectDirectory ["install", "package"] []
+      runDpm InheritOutput dpmBinary projectDirectory ["install", "package"] []
       verifyProjectInstalledDars environment index damlYaml
-      runDpm dpmBinary projectDirectory ["build"] ["--output", darPath]
+      runDpm InheritOutput dpmBinary projectDirectory ["build"] ["--output", darPath]
       darContent <- ByteString.readFile darPath
       uploadPackage damlYaml.registry.url signingKey signingKey $
         prepareUpload
@@ -256,9 +275,9 @@ runCommandLine environment = \case
     _ <- syncIdentityRepository environment options.gittufCheck url
     (commit, repository) <-
       maybe (readIdentityRepositoryClone environment url) (readIdentityRepositoryRevision environment options.gittufCheck url) options.revision
-    outputSupportsColour <- hSupportsANSI stdout
+    style <- outputStyle environment
     let auditResult = AuditResult {commit, mainPackage = darFile.darInspection.mainPackage, reports = checkReports repository darFile.darDigest}
-    writeStyledLines (renderAuditResult (Style (not environment.noColor && outputSupportsColour)) auditResult)
+    writeStyledLines (renderAuditResult style auditResult)
     pure (auditExitCode auditResult)
   Info {packagePath, version} -> do
     (_, index) <- readProjectAndIndex environment
@@ -266,6 +285,14 @@ runCommandLine environment = \case
   Search {term} -> do
     (_, index) <- readProjectAndIndex environment
     ExitSuccess <$ writeLines (searchPackages index term)
+  DamlcUnpack {packagePath, version, outputDirectory, allowSnapshotDamlc} ->
+    withRegistryDar environment allowSnapshotDamlc packagePath version $ \_entry dpmBinary compilerDirectory darPath -> do
+      unpackDirectory <- makeAbsolute (fromMaybe (takeBaseName darPath) outputDirectory)
+      runDpm InheritOutput dpmBinary compilerDirectory ["damlc", "unpack-dar"] $
+        [darPath, unpackDirectory] <> ["--allow-snapshot-damlc" | allowSnapshotDamlc]
+      pure ExitSuccess
+  DamlcVerify {packagePath, version, workDirectory, allowSnapshotDamlc, closure} ->
+    verifyRegistryPackage environment allowSnapshotDamlc closure packagePath version workDirectory
   Tree -> do
     file <- readProjectDamlYaml environment
     if null file.damlYaml.registryDependencies
@@ -275,6 +302,199 @@ runCommandLine environment = \case
         pinnedDependencies <- either throwIO pure (readPinnedDependencies index file.damlYaml)
         writeLines =<< either throwIO pure (dependencyTree index pinnedDependencies)
     pure ExitSuccess
+
+-- | Whether the output of a command gets ANSI colours.
+outputStyle :: Environment -> IO Style
+outputStyle environment = do
+  outputSupportsColour <- hSupportsANSI stdout
+  pure (Style (not environment.noColor && outputSupportsColour))
+
+-- | The arguments of a @damlc verify@.
+verifyOptions :: FilePath -> Maybe FilePath -> Bool -> [String]
+verifyOptions darPath workDirectory allowSnapshotDamlc =
+  darPath
+    : concatMap (\directory -> ["--work-directory", directory]) workDirectory
+    <> ["--allow-snapshot-damlc" | allowSnapshotDamlc]
+
+{- | Verifies a package with damlc verify and prints the result. With
+@includeDependencies@ it also verifies the package of each DALF in the
+package's DAR, and returns the exit code of the first failure.
+-}
+verifyRegistryPackage
+  :: Environment -> Bool -> Bool -> PackagePath -> Maybe VersionNumber -> Maybe FilePath -> IO ExitCode
+verifyRegistryPackage environment allowSnapshotDamlc includeDependencies packagePath version workDirectory = do
+  (_, index) <- readProjectAndIndex environment
+  dpmBinary <- requireDpmBinary environment
+  manager <- newRegistryManager
+  entry <- either throwIO pure (resolveVersion index packagePath version)
+  closure <-
+    if includeDependencies
+      then do
+        rootDar <- either throwIO pure =<< fetchDar manager index.ociRegistry packagePath entry
+        rootDarFile <- readDarContent dpmBinary rootDar
+        pure (darClosureMembers index packagePath entry rootDarFile.darInspection)
+      else pure DarClosure {members = [(packagePath, entry)], unregisteredDalfs = []}
+  let root = renderPackagePath packagePath <> " " <> renderVersionNumber entry.version
+      memberWorkDirectory directory memberPath memberEntry
+        | includeDependencies = directory </> registryDarWorkSubdirectory memberPath memberEntry.version
+        | otherwise = directory
+  style <- outputStyle environment
+  workDirectoryPath <- traverse makeAbsolute workDirectory
+  unregisteredExitCodes <- for closure.unregisteredDalfs $ \dalf -> do
+    Text.hPutStrLn stderr (root <> ": " <> renderUnregisteredDalf dalf)
+    pure notVerifiable
+  memberExitCodes <- for closure.members $ \(memberPath, memberEntry) -> do
+    let member = renderPackagePath memberPath <> " " <> renderVersionNumber memberEntry.version
+    Text.putStrLn ("Verifying " <> member <> auditNote memberEntry <> "...")
+    memberExitCode <- reportVerifyFailure (member <> ": ") $
+      withDamlcOfEntry environment allowSnapshotDamlc dpmBinary manager index.ociRegistry memberPath memberEntry $
+        \compilerDirectory darPath -> do
+          (exitCode, output) <-
+            dpmExitCodeAndOutput
+              CaptureOutput
+              dpmBinary
+              compilerDirectory
+              ["damlc", "verify"]
+              ( verifyOptions
+                  darPath
+                  (fmap (\directory -> memberWorkDirectory directory memberPath memberEntry) workDirectoryPath)
+                  allowSnapshotDamlc
+              )
+          if exitCode == ExitSuccess
+            then Text.putStrLn (green style ("  \x2713 verified: package id " <> Text.take 12 (renderPackageId memberEntry.mainPackageId)))
+            else do
+              Text.putStrLn (red style "  \x2717 did not verify")
+              Text.putStr (indented output)
+          pure exitCode
+    pure (member, memberExitCode)
+  let exitCode = closureExitCode (map snd memberExitCodes <> unregisteredExitCodes)
+  when includeDependencies $ do
+    let verifiedCount = length (filter ((== ExitSuccess) . snd) memberExitCodes)
+        memberCount = length closure.members
+    Text.putStrLn $
+      if exitCode == ExitSuccess
+        then green style ("\x2713 All " <> Text.pack (show memberCount) <> " members of the closure verified against source")
+        else
+          red style
+            ( "\x2717 "
+                <> Text.pack (show verifiedCount)
+                <> " of "
+                <> Text.pack (show memberCount)
+                <> " members of the closure verified against source"
+            )
+    for_ [member | (member, memberExitCode) <- memberExitCodes, memberExitCode /= ExitSuccess] $ \member ->
+      Text.putStrLn (red style ("  " <> member <> " did not verify"))
+  pure exitCode
+
+-- | The non-blank lines of a command's output, each indented by two spaces.
+indented :: Text -> Text
+indented output = Text.unlines ["  " <> line | line <- Text.lines output, not (Text.null (Text.strip line))]
+
+-- | The audit state of a version and the auditor of its principal audit, in
+-- parentheses.
+auditNote :: PackageVersion -> Text
+auditNote entry = case (packageVersionAuditState entry, packageVersionPrincipalAudit entry) of
+  (Unaudited, _) -> " (no audit)"
+  (state, Nothing) -> " (" <> renderAuditState state <> ")"
+  (state, Just audit) -> " (" <> renderAuditState state <> " by " <> renderIdentityName audit.auditor <> ")"
+
+{- | The exit code of damlc verify for a DAR it can't verify at all: the DAR
+doesn't record a damlc to rebuild it with, or the registry doesn't have the
+DAR of a DALF that the walk over a closure reached.
+-}
+notVerifiable :: ExitCode
+notVerifiable = ExitFailure 3
+
+-- | The exit code when the download of the DAR or dpm failed, so we don't
+-- know whether the DAR verifies.
+couldNotRun :: ExitCode
+couldNotRun = ExitFailure 4
+
+-- | Runs a verify, and turns an exception into a message on stderr and the
+-- exit code 'notVerifiable' or 'couldNotRun'.
+reportVerifyFailure :: Text -> IO ExitCode -> IO ExitCode
+reportVerifyFailure messagePrefix action =
+  action
+    `catches` [ Handler (reportAs @CompilerError notVerifiable)
+              , Handler (reportAs @BlobError couldNotRun)
+              , Handler (reportAs @ProcessError couldNotRun)
+              ]
+  where
+    reportAs :: forall failure. (Exception failure) => ExitCode -> failure -> IO ExitCode
+    reportAs exitCode failure = do
+      Text.hPutStrLn stderr (messagePrefix <> Text.pack (displayException failure))
+      pure exitCode
+
+{- | Installs the damlc that the DAR records, and returns the directory of a
+project that pins it, to run dpm in.
+
+We run dpm install on every command: once dpm has the component, a second
+install doesn't download it, and the plugin can't tell whether an earlier
+plugin version left the project complete.
+-}
+installCompilerFromDar :: Environment -> Bool -> FilePath -> ByteString.ByteString -> IO FilePath
+installCompilerFromDar environment allowSnapshotDamlc dpmBinary dar = do
+  damlcVersion <- either throwIO pure (damlcVersionOfDar allowSnapshotDamlc dar)
+  let directory = damlcProjectDirectory environment damlcVersion
+  -- The daml.yaml has source: daml, and dpm reads the project before it
+  -- installs, so the directory has to exist.
+  createDirectoryIfMissing True (directory </> "daml")
+  writeDamlYaml (damlYamlPath directory) (damlcProjectDamlYaml damlcVersion)
+  runDpm CaptureOutput dpmBinary directory ["install", "package"] []
+  pure directory
+
+-- | The directory of a project that pins one damlc version, so dpm runs that
+-- damlc instead of the one the operator's project pins. It's in the cache
+-- directory, so every DAR built with that damlc version reuses it.
+damlcProjectDirectory :: Environment -> SdkVersion -> FilePath
+damlcProjectDirectory environment version =
+  cacheDirectory environment </> "compilers" </> Text.unpack (renderSdkVersion version)
+
+damlcProjectDamlYaml :: SdkVersion -> Text
+damlcProjectDamlYaml version =
+  Text.unlines
+    [ "# Written by dpm registry to run the damlc that a DAR records."
+    , "name: dpm-registry-compiler"
+    , "version: 0.0.1"
+    , "source: daml"
+    , "components:"
+    , "  - damlc:" <> renderSdkVersion version
+    ]
+
+-- | Fetches the DAR of a package version and installs the damlc that it
+-- records, for an @action@ that runs that damlc on the DAR.
+withRegistryDar :: Environment -> Bool -> PackagePath -> Maybe VersionNumber -> (PackageVersion -> FilePath -> FilePath -> FilePath -> IO a) -> IO a
+withRegistryDar environment allowSnapshotDamlc packagePath version action = do
+  (_, index) <- readProjectAndIndex environment
+  dpmBinary <- requireDpmBinary environment
+  entry <- either throwIO pure (resolveVersion index packagePath version)
+  manager <- newRegistryManager
+  withDamlcOfEntry environment allowSnapshotDamlc dpmBinary manager index.ociRegistry packagePath entry (action entry dpmBinary)
+
+{- | Installs the damlc that the DAR of an index entry records, writes that DAR
+into a temporary directory, and calls @action@ with the directory to run dpm in
+and the path of the DAR.
+-}
+withDamlcOfEntry :: Environment -> Bool -> FilePath -> Manager -> OciRegistry -> PackagePath -> PackageVersion -> (FilePath -> FilePath -> IO a) -> IO a
+withDamlcOfEntry environment allowSnapshotDamlc dpmBinary manager ociRegistry packagePath entry action = do
+  dar <- either throwIO pure =<< fetchDar manager ociRegistry packagePath entry
+  compilerDirectory <- installCompilerFromDar environment allowSnapshotDamlc dpmBinary dar
+  withSystemTempDirectory "dpm-registry-dar" $ \temporaryDirectory -> do
+    let darPath = temporaryDirectory </> registryDarFileName packagePath entry.version
+    ByteString.writeFile darPath dar
+    action compilerDirectory darPath
+
+-- | The directory of a closure member under the work directory of a verify.
+registryDarWorkSubdirectory :: PackagePath -> VersionNumber -> FilePath
+registryDarWorkSubdirectory path version =
+  Text.unpack (renderIdentityName path.provider)
+    </> Text.unpack (renderPackageName path.packageName)
+    </> Text.unpack (renderVersionNumber version)
+
+-- | The file name of the DAR of a package version.
+registryDarFileName :: PackagePath -> VersionNumber -> FilePath
+registryDarFileName path version =
+  Text.unpack (Text.replace "/" "-" (renderPackagePath path) <> "-" <> renderVersionNumber version) <> ".dar"
 
 readProjectDamlYaml :: Environment -> IO DamlYamlFile
 readProjectDamlYaml environment = readDamlYaml . damlYamlPath =<< requireProjectDirectory environment
@@ -434,7 +654,7 @@ updateRegistryEntries environment file damlYaml index entryChange allowAuditDown
     WriteAndInstall -> do
       dpmBinary <- requireDpmBinary environment
       pure $ do
-        runDpm dpmBinary (takeDirectory file.path) ["install", "package"] []
+        runDpm InheritOutput dpmBinary (takeDirectory file.path) ["install", "package"] []
         updatedFile <- readDamlYaml file.path
         verifyProjectInstalledDars environment index updatedFile.damlYaml
     DryRun -> pure (pure ())

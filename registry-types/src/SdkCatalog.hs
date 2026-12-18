@@ -6,6 +6,7 @@ module SdkCatalog
   ( SdkCatalog (..)
   , SdkCatalogEntry (..)
   , manifestCatalogEntry
+  , allSdkPackageIds
   , validateSdkCatalog
   ) where
 
@@ -19,7 +20,7 @@ import qualified Data.Set as Set
 import Data.Text (Text)
 import qualified Data.Text as Text
 import GHC.Generics (Generic)
-import Types.Shared (LfVersion, SdkVersion, SubPackage (..), WithJsonOptions (..), renderLfVersion, renderSdkVersion)
+import Types.Shared (LfVersion, PackageId, SdkVersion, SubPackage (..), WithJsonOptions (..), renderLfVersion, renderSdkVersion)
 
 newtype SdkCatalog = SdkCatalog
   { byDamlcVersion :: Map SdkVersion SdkCatalogEntry
@@ -47,6 +48,17 @@ data SdkCatalogEntry = SdkCatalogEntry
 manifestCatalogEntry :: SdkCatalog -> SdkVersion -> Maybe SdkCatalogEntry
 manifestCatalogEntry catalog manifestSdkVersion =
   find ((manifestSdkVersion `Set.member`) . (.manifestSdkVersions)) (Map.elems catalog.byDamlcVersion)
+
+-- | The package IDs of the SDK packages of every damlc version and LF version
+-- in the catalog.
+allSdkPackageIds :: SdkCatalog -> Set PackageId
+allSdkPackageIds catalog =
+  Set.fromList
+    [ subPackage.packageId
+    | entry <- Map.elems catalog.byDamlcVersion
+    , subPackages <- Map.elems entry.packagesByLfVersion
+    , subPackage <- subPackages
+    ]
 
 validateSdkCatalog :: SdkCatalog -> Either Text ()
 validateSdkCatalog catalog = do

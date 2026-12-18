@@ -73,7 +73,7 @@ import Types.Index
   , renderPinnedVersionOutsideConstraint
   , versionClosure
   )
-import Types.Audit (AuditId (..))
+import Types.Audit (Audit (auditId), AuditId (..))
 import Types.Shared (VersionNumber, renderVersionNumber)
 
 data ResolveError
@@ -643,7 +643,10 @@ failedAuditPinWarnings index damlYaml
         , line <-
             [ "Warning: "
                 <> renderPackageVersion path versionNumber
-                <> maybe " has a failed audit" (\(AuditId auditId) -> " has the failed audit " <> auditId) (packageVersionPrincipalAudit version)
+                <> maybe
+                  " has a failed audit"
+                  (\audit -> case audit.auditId of AuditId auditId -> " has the failed audit " <> auditId)
+                  (packageVersionPrincipalAudit version)
             , "  to replace it, run `dpm registry update`"
             ]
         ]

@@ -72,7 +72,14 @@ runProgram executable command purpose outputMode acceptsExitCode process = do
               , standardError = decodeUtf8Lenient standardError
               }
 
--- | A nested dpm that inherits DPM_RESOLUTION_FILE fails, because it opens
--- that file with O_EXCL and the parent dpm has already created it.
+{- | The environment for running dpm from the plugin: ours, minus the variables
+that the dpm running the plugin sets for it.
+
+A child dpm that inherits DPM_RESOLUTION_FILE fails, because it opens that
+file with O_EXCL and the parent dpm has already created it. One that inherits
+DAML_PACKAGE resolves the parent's package instead of the one in its working
+directory.
+-}
 nestedDpmEnvironment :: IO [(String, String)]
-nestedDpmEnvironment = filter ((/= "DPM_RESOLUTION_FILE") . fst) <$> getEnvironment
+nestedDpmEnvironment =
+  filter ((`notElem` ["DPM_RESOLUTION_FILE", "DAML_PACKAGE"]) . fst) <$> getEnvironment

@@ -45,12 +45,15 @@ module Types.Index
   , indexEntries
   , indexEntryList
   , lookupIndexVersion
+  , indexByPackageId
   , versionClosure
   , ClosureError (..)
   , renderClosureErrors
   , indentedClosureErrorLines
   , DependentVersion (..)
   , indexClosure
+  , versionsOfPackage
+  , versionWithNumber
   ) where
 
 import Constraint (Constraint, constraintText, matches)
@@ -58,7 +61,7 @@ import Control.Exception (Exception (..))
 import Data.Bifunctor (first)
 import SdkCatalog (SdkCatalog)
 import Types.Shared
-import Types.Audit (Audit (..), AuditId, IdentityRepository (..), RepositoryAudit (..), repositoryAuditFailed, repositoryAuditPassed)
+import Types.Audit (Audit (..), IdentityRepository (..), RepositoryAudit (..), repositoryAuditFailed, repositoryAuditPassed)
 import Types.Identity (Identity)
 import Control.Monad (guard)
 import Data.Maybe (isJust, listToMaybe)
@@ -71,7 +74,7 @@ import qualified Data.Aeson.Types as Aeson (JSONPathElement (Index))
 import GHC.Records (HasField)
 import Data.Foldable (toList)
 import Data.List.NonEmpty (NonEmpty, nonEmpty)
-import Data.List (sortOn)
+import Data.List (find, sortOn)
 import Data.Ord (Down (..))
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
@@ -206,16 +209,16 @@ packageVersionAuditState version
 
 -- | The audit that decides the version's audit state: the first valid failed
 -- audit, or else the first valid passed one.
-packageVersionPrincipalAudit :: PackageVersion -> Maybe AuditId
+packageVersionPrincipalAudit :: PackageVersion -> Maybe Audit
 packageVersionPrincipalAudit version =
-  (.report.auditId) <$> listToMaybe (filter repositoryAuditFailed version.audits <> filter repositoryAuditPassed version.audits)
+  (.report) <$> listToMaybe (filter repositoryAuditFailed version.audits <> filter repositoryAuditPassed version.audits)
 
 instance ToJSON PackageVersion where
   toJSON version = case toJSONWithComputedField "audited" packageVersionAudited version of
     Object fields ->
       Object
         ( KeyMap.insert "insecure" (toJSON (packageVersionInsecure version))
-            (KeyMap.insert "principal-audit" (toJSON (packageVersionPrincipalAudit version)) fields)
+            (KeyMap.insert "principal-audit" (toJSON ((.auditId) <$> packageVersionPrincipalAudit version)) fields)
         )
     other -> other
 
@@ -240,6 +243,15 @@ data PublishedSource = PublishedSource
 -- them in ascending order, but the index format does not require an order.
 newestFirst :: [PackageVersion] -> [PackageVersion]
 newestFirst = sortOn (Down . (.version))
+
+-- | The versions of a package, the newest first, or 'Nothing' when the index
+-- doesn't have the package.
+versionsOfPackage :: Index -> PackagePath -> Maybe [PackageVersion]
+versionsOfPackage index path = newestFirst . (.versions) <$> find ((== path) . (.path)) index.packages
+
+-- | The version with this number in a package's list of versions.
+versionWithNumber :: VersionNumber -> [PackageVersion] -> Maybe PackageVersion
+versionWithNumber number = find ((== number) . (.version))
 
 type RegistryDependencies = [RegistryDependency]
 
@@ -448,6 +460,16 @@ indexEntryList entries = [(path, entry) | (path, entriesByVersion) <- Map.toList
 
 lookupIndexVersion :: PackagePath -> VersionNumber -> IndexEntries -> Maybe PackageVersion
 lookupIndexVersion path version entries = Map.lookup path entries >>= Map.lookup version
+
+{- | The index entries by their 'mainPackageId'. When entries share a package
+id, it keeps the one with the lowest path and version.
+-}
+indexByPackageId :: IndexEntries -> Map PackageId (PackagePath, PackageVersion)
+indexByPackageId entries =
+  Map.fromListWith lowerEntry [(entry.mainPackageId, (path, entry)) | (path, entry) <- indexEntryList entries]
+  where
+    lowerEntry left right = if entryKey left <= entryKey right then left else right
+    entryKey (path, entry) = (path, entry.version)
 
 versionClosure :: PackagePath -> PackageVersion -> IndexEntries -> Either (NonEmpty ClosureError) IndexEntries
 versionClosure path version = indexClosure [DependentVersion {path, version = version.version, dependencies = version.dependencies}]

@@ -22,9 +22,7 @@ common shared
 library
     import:           shared
     exposed-modules:  Config
-                    , DAR.Artifact
                     , IndexEntry
-                    , Oci.Distribution
                     , UpgradeCheck
                     , UploadAuthorization
                     , UploadResources
